@@ -1,12 +1,12 @@
 /**
  * Markdown to the editor's document (TipTap / ProseMirror JSON) and back, for the small part of Markdown notes use:
- * headings, bullets and numbered lists (nested), bold, italic, links, and <mine>…</mine> (the person's own words in
+ * headings, bullets and numbered lists (nested), bold, italic, links, tables (when asked for), and <mine>…</mine> (the person's own words in
  * the enhanced notes, shown darker). JSON both ways keeps it pure, so it is tested without a browser.
  */
 export type Mark = { type: 'bold' | 'italic' | 'mine' | 'code' } | { type: 'link'; attrs: { href: string } }
 export type PMNode = { type: string; attrs?: Record<string, unknown>; content?: PMNode[]; text?: string; marks?: Mark[] }
 
-type Opts = { streaming?: boolean; inlineCode?: boolean; codeBlocks?: boolean }
+type Opts = { streaming?: boolean; inlineCode?: boolean; codeBlocks?: boolean; tables?: boolean }
 
 const HEADING = /^(#{1,3})\s+(.*)$/
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
@@ -14,7 +14,7 @@ const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
 // ---------- inline ----------
 
 /** characters a backslash makes literal (docToMd escapes what the person typed with these) */
-const ESCAPABLE = '\\*_[]<#-+.)'
+const ESCAPABLE = '\\*_[]<#-+.)|'
 /** where `d` next appears from `from`, skipping escaped copies */
 function findClose(text: string, d: string, from: number): number {
   for (let i = text.indexOf(d, from); i !== -1; i = text.indexOf(d, i + 1)) {
@@ -129,6 +129,24 @@ const para = (text: string, o: Opts): PMNode => {
 
 // ---------- blocks ----------
 
+/** a table's line under its header: | --- | :---: | (outer pipes optional) */
+const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
+/** a row's cells: split at pipes that aren't escaped, without the outer ones */
+function cells(line: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  const t = line.trim().replace(/^\|/, '')
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\' && i + 1 < t.length) { cur += t[i] + t[i + 1]; i++; continue }
+    if (t[i] === '|') { out.push(cur.trim()); cur = ''; continue }
+    cur += t[i]
+  }
+  if (cur.trim() || !t.endsWith('|')) out.push(cur.trim())
+  return out
+}
+const tableRow = (texts: string[], width: number, type: string, o: Opts): PMNode =>
+  ({ type: 'tableRow', content: Array.from({ length: width }, (_, i) => ({ type, content: [para(texts[i] ?? '', o)] })) })
+
 export function mdToDoc(md: string, o: Opts = {}): PMNode {
   // While streaming, nothing shows until it has a character to show: a trailing blank line or a bare list or
   // heading marker would open an empty block, and the caret dot would drop to it and back up as text arrives.
@@ -146,6 +164,14 @@ export function mdToDoc(md: string, o: Opts = {}): PMNode {
       stack = []; content.push({ type: 'codeBlock', attrs: { language: fence[2] }, text: code.join('\n') }); continue
     }
     const line = raw.replace(/\s+$/, '')
+    // a header row with its rule under it starts a table; its rows run to the first line without a pipe
+    if (o.tables && line.includes('|') && lines[lineIndex + 1]?.includes('|') && TABLE_RULE.test(lines[lineIndex + 1])) {
+      const head = cells(line)
+      const rows = [tableRow(head, head.length, 'tableHeader', o)]
+      lineIndex++
+      while (lineIndex + 1 < lines.length && lines[lineIndex + 1].includes('|')) rows.push(tableRow(cells(lines[++lineIndex]), head.length, 'tableCell', o))
+      stack = []; content.push({ type: 'table', content: rows }); continue
+    }
     // a blank line is an empty paragraph: what the person typed comes back as it was
     if (!line.trim()) { stack = []; content.push({ type: 'paragraph' }); continue }
     const item = ITEM.exec(line)
@@ -245,12 +271,22 @@ function listMd(list: PMNode, indent: string, lines: string[]) {
   }
 }
 
+const cellMd = (c: PMNode) => (c.content ?? []).map(b => inlineMd(b.content)).join(' ').replace(/\|/g, '\\|')
+function tableMd(table: PMNode, lines: string[]) {
+  const rows = (table.content ?? []).map(r => (r.content ?? []).map(cellMd))
+  const width = Math.max(1, ...rows.map(r => r.length))
+  const line = (r: string[]) => `| ${Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ')} |`
+  // ponytail: column alignment (:---:) isn't kept; every column comes back as ---
+  rows.forEach((r, i) => { lines.push(line(r)); if (i === 0) lines.push(line(Array(width).fill('---'))) })
+}
+
 export function docToMd(doc: PMNode): string {
   const lines: string[] = []
   for (const b of doc.content ?? []) {
     if (b.type === 'heading') lines.push(`${'#'.repeat(Number(b.attrs?.level ?? 2))} ${inlineMd(b.content)}`)
     else if (b.type === 'bulletList' || b.type === 'orderedList') listMd(b, '', lines)
     else if (b.type === 'paragraph') lines.push(escapeStart(inlineMd(b.content)))
+    else if (b.type === 'table') tableMd(b, lines)
   }
   return lines.join('\n')
 }

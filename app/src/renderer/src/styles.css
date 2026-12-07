@@ -342,6 +342,12 @@ html.widget, .widget-pill[data-illustration] { --pill:#232326;--pill-ink:#F7F7FA
 .note-prose li::marker { color: color-mix(in srgb, var(--ink) 70%, transparent); }
 .note-prose strong { font-weight: 600; }
 .note-prose a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+/* tables: a quiet grid, the header row in full ink; a wide one scrolls sideways instead of widening the note */
+.note-prose .tableWrapper { overflow-x: auto; }
+.note-prose table { border-collapse: collapse; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.note-prose th, .note-prose td { border: 1px solid var(--line); padding: 4px 10px; text-align: start; vertical-align: top; }
+.note-prose th { font-weight: 600; color: var(--ink); background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.note-prose td > p, .note-prose th > p { margin: 0; }
 .note-prose p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--muted); float: inline-start; height: 0; pointer-events: none; }
 /* enhanced: Yogurt's words a shade lighter, the person's own (and headings, names) in full ink */
 .note-prose.enhanced { color: var(--written); }
