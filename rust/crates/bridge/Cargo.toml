@@ -1,0 +1,26 @@
+[package]
+name = "escriba-bridge"
+description = "Puente napi-rs (Node-API v9) entre Electron y el núcleo Rust de Escriba"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+escriba-core.workspace = true
+escriba-ipc.workspace = true
+escriba-relay = { workspace = true, features = ["client"] }
+libc.workspace = true
+napi = { version = "3", features = ["napi9", "async", "serde-json"] }
+napi-derive = "3"
+tokio = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[build-dependencies]
+napi-build = "2"

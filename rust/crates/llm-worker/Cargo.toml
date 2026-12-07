@@ -1,0 +1,22 @@
+[package]
+name = "escriba-llm-worker"
+description = "Proceso aislado del modelo de lenguaje (llama.cpp). Habla solo por stdin/stdout."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+escriba-core.workspace = true
+escriba-ipc.workspace = true
+zeroize.workspace = true
+
+[features]
+# GPU en Windows/Linux (requiere VULKAN_SDK al compilar). En macOS siempre se usa Metal.
+vulkan = ["llama-cpp-2/vulkan"]
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+llama-cpp-2 = { version = "0.1.160", default-features = false, features = ["metal", "mtmd"] }
+
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+llama-cpp-2 = { version = "0.1.160", default-features = false, features = ["mtmd"] }

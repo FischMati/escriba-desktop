@@ -118,6 +118,9 @@ import { createCompanion, type Companion } from './companion'
 import { askSources } from './companion/handlers'
 import { hookCompanion } from './companion/ipc'
 import { companionWanted } from './companion/gate'
+import { createEscribaSetup, escribaCatalog, type EscribaSetup } from '../escriba/qwen3Setup'
+import { createQwen3Asr } from '../escriba/qwen3Asr'
+import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/types'
 
@@ -247,11 +250,11 @@ const modelDownloads = () => downloadDeps(proxyAwareFetch({
 /** First-run downloads: speech, speaker and notes models. Fake mode swaps in instant downloads and a fixed Mac. */
 /** Windows and Linux: what graphics the notes engine can use; null when it can't tell (or crashed checking: it then runs without them) */
 let probeGpu: () => Promise<GpuProbe | null> = async () => null
-function createSetup(): SetupController {
+function createSetup(): EscribaSetup {
   const modelsDir = modelsFolder()
   // the Windows installer may have put them on another drive: the log says where they are looked for
   console.info(`MODELS dir=${modelsDir}`)
-  return new SetupController({
+  return createEscribaSetup({
     modelsDir,
     upgradePreference: {
       load: () => loadSettings(join(userDataDir(), 'settings.json')).notesUpgradeSkipped === true,
@@ -263,16 +266,6 @@ function createSetup(): SetupController {
     getCatalog: async () => loadCatalog({ bundled: bundledCatalog, licenses }),
     download: isFake() ? fakeDownloadDeps({ stepMs: Number(process.env.YOGURT_FAKE_STEP_MS ?? 5), notesMs: Number(process.env.YOGURT_FAKE_NOTES_MODEL_MS ?? 0), notesFailOnce: process.env.YOGURT_FAKE_NOTES_MODEL_FAIL_ONCE === '1' }) : modelDownloads(),
     ...(isFake() ? { sha256Override: 'FAKE' } : {}),
-    // Windows and Linux: speech models timed on this computer (asr/speedCheck.ts); a Mac never is
-    ...(platform === 'darwin' ? {} : { speed: { ...speedStore(speedFile()), measure: isFake() ? fakeMeasure() : (model: string, o?: { cpu?: boolean }) => measureSpeed(model, { binary: whisperServerPath(), vadModel: vadModelPath(), clip: speedClipPath() ?? '', cpu: o?.cpu, pidFile: timingPid() }) } }),
-    // Parakeet for the languages it covers, tried on the bundled clip before it is used, the way meetings run it:
-    // Windows and Linux time it on the processor, like the whisper models; a Mac runs it once on its graphics (Metal)
-    parakeet: {
-      off: parakeetOff,
-      measure: isFake() ? (platform === 'darwin' ? fakeParakeetTry() : fakeParakeetMeasure()) : (model: string) => measureParakeet(model, { binary: parakeetServerPath(), clip: speedClipPath() ?? '', cpu: process.platform !== 'darwin', pidFile: timingPid() }),
-      wantsWhisper,
-      quiet: () => !transcribing(),
-    },
   })
 }
 /** why Parakeet is not used: the kill switch (YOGURT_ASR=whisper, or "asr": "whisper" in settings.json), or a build without parakeet-server */
@@ -818,24 +811,29 @@ app.whenReady().then(() => {
   // meetings are read with a better one from the recording after they end (#107)
   let rereads: ReturnType<typeof createRereads> | undefined
   const asrNow = () => { const i = setup.installed(); return i && asrFor(i, spokenSetting(loadSettings(settingsFile))) }
+  const qwen3Asr = createQwen3Asr({
+    paths: () => setup.qwen3Paths(),
+    beforeLoad: () => queue.beforeSpeech(),
+    context: () => {
+      const s = loadSettings(settingsFile)
+      const active = activeMeeting()
+      const m = active ? store.meeting(active.id) : undefined
+      const names = [...(m?.attendees.map((a) => a.name).filter((n) => n && !n.includes('@')) ?? []), me()].filter(Boolean)
+      return { vocabulary: cleanJargon(s.jargon), names }
+    },
+    language: () => loadSettings(settingsFile).spoken ?? 'es',
+  })
   // Abort notes before any recording path can warm speech (including capture restarts and Resume).
   onMeetingStart(() => queue.recordingChanged())
   hookTranscription({ store, modelPath: () => asrNow()?.path, smallerModels: () => setup.installed()?.smallerAsr ?? [],
     beforeLoad: () => queue.beforeSpeech(),
-    // Parakeet for the languages it covers, once it is downloaded and checked (whisper reads everything until then, and with the kill switch)
-    parakeet: () => { const i = setup.installed(); return i?.parakeet && i.lid && !parakeetOff() ? { model: i.parakeet, lid: i.lid } : undefined },
-    parakeetOff,
-    // parakeet-server failed in a meeting: whisper reads instead, and the bigger one is fetched where there is only the small one
-    wantWhisper: () => setup.wantWhisper(),
-    // read by the small whisper because the bigger one is still on its way: read again from the recording once it is in
+    transcriber: isFake() ? undefined : qwen3Asr.transcriber,
+    parakeet: () => undefined,
+    parakeetOff: () => 'Qwen3-ASR (Escriba)',
+    wantWhisper: () => {},
     weakWhisper: (id) => rereads?.note(id),
-    // a language Parakeet doesn't cover: remembered, and the bigger whisper is fetched where there is only the small one
-    uncovered: (language) => {
-      if (!loadSettings(settingsFile).asrWhisperWanted) { console.info('ASR', `a meeting is in ${language}, which Parakeet does not cover: the bigger whisper is kept for it`); updateSettings(settingsFile, { asrWhisperWanted: true }) }
-      setup.wantWhisper()
-    },
-    // the speed check's findings: whisper on the processor (faster there than on built-in graphics), or after the meeting
-    cpuOnly: () => !!asrNow()?.cpu, afterMeeting: () => !!asrNow()?.afterMeeting, send: (seg) => {
+    uncovered: () => {},
+    cpuOnly: () => false, afterMeeting: () => false, send: (seg) => {
     const order = seg.track === 'them' && seg.speaker ? store.speakerOrder(seg.meetingId, seg.speaker) : []
     const colored = { ...seg, speakerColor: speakerColor(seg.track, seg.speaker, order) }
     win?.webContents.send('transcript:segment', colored); sendWidgetTranscript('transcript:segment', colored)
@@ -848,14 +846,13 @@ app.whenReady().then(() => {
     queued: () => { void savedTranscriptions.pump() },
     // the mic without the other side's echo is kept beside the recording, for listening back (#166)
     meetingDir: (id) => join(userDataDir(), 'meetings', id),
-    // English only (the default) or Multi-language, read on each chunk so the footer's picker counts at once
-    spoken: () => spokenSetting(loadSettings(settingsFile)),
-    // Apple's on-device speech for the live words (macOS 26, Apple Silicon); fake mode has a stand-in when a test asks
-    speech: {
-      host: { platform: process.platform, arch: process.arch, osRelease: isFake() ? (process.env.YOGURT_FAKE_SPEECH === '1' ? '25.4.0' : '24.0.0') : os.release() }, binary: audioHelperPath(),
+    // Spanish default for Escriba unless overridden in Settings
+    spoken: () => loadSettings(settingsFile).spoken ?? 'es',
+    speech: isFake() && process.env.YOGURT_FAKE_SPEECH === '1' ? {
+      host: { platform: process.platform, arch: process.arch, osRelease: '25.4.0' }, binary: audioHelperPath(),
       ui: () => localeOf(loadSettings(join(userDataDir(), 'settings.json')), systemLocale()), last: () => store.lastLanguage(),
-      ...(isFake() ? { locales: async () => ({ available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'] }), install: async () => true } : {}),
-    } })
+      locales: async () => ({ available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'] }), install: async () => true,
+    } : undefined })
   ipcMain.handle('transcript:draft',(e,id:unknown)=>{
     if(e.sender!==win?.webContents||!isId(id)||!store.meeting(id)?.transcriptionAgain)return []
     const order=store.speakerOrder(id)
@@ -908,14 +905,14 @@ app.whenReady().then(() => {
   // fake mode: the fixed Mac (a bigger one) unless a test asks for a 16 GB one
   const smallMac = isFake() ? process.env.YOGURT_FAKE_SMALL_MAC === '1' : isSmallMac(os.totalmem())
   const memory = notesMemory(smallMac)
-  const model = createNotesModel({ engine, modelPath: () => setup.notesPath(), onLoaded: path => setup.notesModelLoaded(path), contextSize: memory.contextSize, ...(memory.releaseSpeech ? { beforeLoad: releaseIdleSpeech } : {}) })
+  const model = createNotesModel({ engine, modelPath: () => setup.notesPath(), onLoaded: path => setup.notesModelLoaded(path), contextSize: memory.contextSize, beforeLoad: async () => { await releaseIdleSpeech(); await qwen3Asr.unloadIfIdle(transcribing) } })
   // first run: the notes model lands after recording already works; jobs wait in the queue for it
   // the embedding model (meaning search across meetings) runs in the same worker and is let go with the notes model
   const embedder = createEmbedder({ engine, modelPath: () => setup.installed()?.embed, id: bundledCatalog.embedding.id, dims: bundledCatalog.embedding.dims })
   const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: async () => { await Promise.all([model.unload().catch(e => console.error('letting the notes model go failed', e)), embedder.unload()]) }, modelReady: () => !!setup.notesPath() })
   // set once the voice model exists, further down
   let voiceActivity: (() => { file: string; inUse: boolean; fraction?: number } | undefined) | undefined
-  const modelStorage = createModelStorage({ dir: modelsFolder(), catalog: loadCatalog({ bundled: bundledCatalog, licenses }),
+  const modelStorage = createModelStorage({ dir: modelsFolder(), catalog: escribaCatalog(loadCatalog({ bundled: bundledCatalog, licenses })),
     activity: () => {
       const activity = setup.modelActivity(), voice = voiceActivity?.()
       // the voice model counts as in use while Tell speakers apart is on, and as downloading while it is fetched
@@ -952,47 +949,38 @@ app.whenReady().then(() => {
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
   })
-  // who is who by voice on the other side, once a meeting is finished: before its summary (voices/)
-  // off unless turned on in Settings → Beta (a test asks for its stand-in with YOGURT_FAKE_VOICES)
-  const speakersApart = () => tellsSpeakersApart(loadSettings(settingsFile)) || (isFake() && process.env.YOGURT_FAKE_VOICES === '1')
-  // its model comes in the background once recording works, like the other models after the first (never in fake mode)
+  // Escriba no usa diarización acústica presencial (`voices`): se apoya en pistas separadas me/them + callNames.
+  const speakersApart = () => false
   const voicesModel = voiceModel({
-    item: bundledCatalog.voices, dir: modelsFolder(), download: modelDownloads(), on: speakersApart,
-    ready: () => !isFake() && setup.state.phase === 'ready',
+    item: undefined, dir: modelsFolder(), download: modelDownloads(), on: speakersApart,
+    ready: () => false,
     changed: state => win?.webContents.send('voices:state', state),
   })
-  // once it is here, meetings recorded earlier whose recording is still on the computer are told apart by themselves
-  const fetchVoiceModel = () => { if (setup.state.phase === 'ready') void voicesModel.ensure().then(() => voices.catchUp()) }
+  const fetchVoiceModel = () => {}
   setup.onState(fetchVoiceModel)
-  speakersApartChanged = () => { win?.webContents.send('voices:state', voicesModel.state()); fetchVoiceModel() }
-  voiceActivity = () => {
-    const file = voicesModel.file, state = voicesModel.state()
-    return file ? { file, inUse: state.phase !== 'off', ...(state.phase === 'downloading' ? { fraction: state.fraction } : {}) } : undefined
-  }
+  speakersApartChanged = () => { win?.webContents.send('voices:state', voicesModel.state()) }
+  voiceActivity = () => undefined
   ipcMain.handle('voices:state', () => voicesModel.state())
-  ipcMain.handle('voices:retry', () => { void voicesModel.retry().then(() => voices.catchUp()) })
-  // the slow part, listening, is done while the meeting records, so little is left when it stops (voices/precompute.ts).
-  // Not on a small Mac: the speech models need its memory while it records, and the pass does it all afterwards
+  ipcMain.handle('voices:retry', () => {})
   const early = hookPrecompute({
-    store, on: () => !isFake() && !smallMac && speakersApart(), model: voicesModel.path, backlogMs: transcriptionBacklogMs,
+    store, on: () => false, model: voicesModel.path, backlogMs: transcriptionBacklogMs,
     onStart: onMeetingStart, onStop: onMeetingStop,
     onAudio: (fn) => onCaptureStart((c, id) => fn(id, (cb) => c.on('pcm', (track, ms, samples) => cb(track, ms, samples)))),
     embed: embedProcess(join(__dirname, 'voices.js')), dirOf: (id) => join(userDataDir(), 'meetings', id),
   })
   const voices = hookVoices({
     early,
-    store, queue, on: speakersApart, model: voicesModel.path, off: isFake() && process.env.YOGURT_FAKE_VOICES !== '1', fake: isFake(),
+    store, queue, on: speakersApart, model: voicesModel.path, off: true, fake: isFake(),
     trackFile: (id, track) => trackFile(meetingDir(id), track, audioKinds),
     passed: passedMeetings(join(userDataDir(), 'voices-passed.json')),
     meetings: () => store.meetings({ limit: 1000 }).filter(m => m.state === 'stopped' || m.state === 'done').map(m => m.id),
     helper: audioHelperPath, tellApart: voicesProcess(join(__dirname, 'voices.js')),
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
   })
-  // every finished meeting, whenever its summary is written (or never): once its transcript and the call's names are in.
-  // One transcribed later from its recording gets its turn then (savedTranscriptions)
+  // Al cerrar la grabación y terminar el pipeline ASR, descargar `escriba-llm-worker` para liberar ~2,5 GB antes del resumen.
   onMeetingStopSaved((m) => {
     if (m.transcriptionDeferred) return
-    void recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(() => callNames.finished(m.id)).then(() => voices.run(m.id)).then(() => voices.catchUp()).catch((e) => console.error('voices: could not start after the meeting', e))
+    void recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(() => qwen3Asr.unloadIfIdle(transcribing)).catch((e) => console.error('qwen3Asr: unload after meeting failed', e))
   })
   const notes = hookNotes({
     voiced: (id) => voices.forSummary(id),
@@ -1033,7 +1021,7 @@ app.whenReady().then(() => {
     },
     // a recording transcribed from its saved audio (an upload, a meeting transcribed after the call or by hand) is
     // finished too: its voices are told apart then, and its summary waits for them as after a meeting (notes/index.ts)
-    transcribed: id => { void voices.run(id) },
+    transcribed: () => { void qwen3Asr.unloadIfIdle(transcribing) },
     summarize: id => { void voices.forSummary(id).then(() => notes.writeAgain(id)); conversations.refresh() },
   })
   const uploads = hookAudioUploads({
@@ -1205,9 +1193,11 @@ app.whenReady().then(() => {
     setRecordingIndicator: preferences.setRecordingIndicator, db: store.db, meetingsDir: join(userDataDir(), 'meetings'), window: () => win, recording: () => !!activeMeeting() || !!resumingId,
     changed: () => { win?.webContents.send('meetings:changed'); win?.webContents.send('conversations:list', conversations.list()); void indexer.refresh(); folderSuggestions.refresh() },
     beforeExport: () => { notes.retryDrafts(); return notes.pendingDraftId() } })
-  // a copy of each meeting in the person's own folder, kept up to date; the database itself stays here
-  hookAutoExport({ settingsFile, indexFile: join(userDataDir(), 'auto-export.json'), store, window: () => win, audio: recordingFiles,
-    credit: () => includesRecordingCredit(loadSettings(settingsFile)), busy: (id) => ['waiting', 'writing'].includes(notes.view(id).status) })
+  // Auto-export en plano desactivado por defecto en Escriba (bóveda cifrada).
+  if (escribaAutoExportEnabled()) {
+    hookAutoExport({ settingsFile, indexFile: join(userDataDir(), 'auto-export.json'), store, window: () => win, audio: recordingFiles,
+      credit: () => includesRecordingCredit(loadSettings(settingsFile)), busy: (id) => ['waiting', 'writing'].includes(notes.view(id).status) })
+  } else registerDisabledAutoExportIpc()
   // AI apps change things only through the functions behind the app's own buttons
   const noteSaved = (id: string, r: ReturnType<typeof notes.replace>) => { if (r === 'saved') win?.webContents.send('meetings:changed'); return r }
   const meetingActions: McpApp = {
@@ -1247,14 +1237,17 @@ app.whenReady().then(() => {
     recording: () => !!activeMeeting() || !!resumingId,
     previouslyImported: () => !!store.db.prepare("SELECT 1 FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*' LIMIT 1").get(),
   })
-  void hookMcp({
-    store, profile: userDataDir(), me, version: app.getVersion(),
-    enabled: () => !!loadSettings(settingsFile).aiApps, setEnabled: (on) => { updateSettings(settingsFile, { aiApps: on || undefined }) },
-    changesEnabled: () => !!loadSettings(settingsFile).aiAppChanges, setChangesEnabled: (on) => { updateSettings(settingsFile, { aiAppChanges: on || undefined }) },
-    app: meetingActions,
-    audio: recordingFiles,
-    send: (clients) => { quietStart?.clients(clients.length); win?.webContents.send('mcp:clients', clients) },
-  })
+  // MCP desactivado por defecto en Escriba para no exponer la bóveda descifrada a procesos externos.
+  if (escribaMcpEnabled()) {
+    void hookMcp({
+      store, profile: userDataDir(), me, version: app.getVersion(),
+      enabled: () => !!loadSettings(settingsFile).aiApps, setEnabled: (on) => { updateSettings(settingsFile, { aiApps: on || undefined }) },
+      changesEnabled: () => !!loadSettings(settingsFile).aiAppChanges, setChangesEnabled: (on) => { updateSettings(settingsFile, { aiAppChanges: on || undefined }) },
+      app: meetingActions,
+      audio: recordingFiles,
+      send: (clients) => { quietStart?.clients(clients.length); win?.webContents.send('mcp:clients', clients) },
+    })
+  } else registerDisabledMcpIpc()
   // notes only for a meeting that exists: saving one for an unknown id would throw (its row must exist)
   const known = (id: unknown): id is string => isId(id) && !!store.meeting(id)
   ipcMain.handle('notes:get', (_e, id: unknown) => (isId(id) ? notes.view(id) : undefined))
@@ -1380,7 +1373,7 @@ app.whenReady().then(() => {
       if (!allowQuit) resumeEditing()
     })
   })
-  app.on('will-quit', stopTranscriptionServer)
+  app.on('will-quit', () => { stopTranscriptionServer(); void qwen3Asr.unload() })
   app.on('will-quit', stopTiming)
   const reminder = createRecordingReminder(() => recordingReminderOn(loadSettings(settingsFile)))
   onMeetingStart(reminder.started)
@@ -1485,7 +1478,8 @@ app.whenReady().then(() => {
   // The companion starts listening only when a phone is paired or Settings starts pairing.
   app.on('will-quit', () => { void companion?.stop() })
   const meetingsChanged = () => { win?.webContents.send('meetings:changed'); win?.webContents.send('folders:changed') }
-  const companionOn = companionWanted(process.env, isFake())
+  // Companion LAN desactivado por defecto en Escriba para no exponer la bóveda en la red local.
+  const companionOn = escribaCompanionEnabled() && companionWanted(process.env, isFake())
   // Linux without a secret service: the key is only scrambled on disk (the file is the person's own, mode 600)
   if (companionOn && !safeStorage.isEncryptionAvailable()) console.warn('COMPANION key not sealed: no system keychain')
   const companionReady = !companionOn ? Promise.resolve(undefined) : createCompanion({

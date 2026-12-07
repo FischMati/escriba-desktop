@@ -1,0 +1,33 @@
+[package]
+name = "escriba-core"
+description = "Núcleo de Escriba: cripto, bóveda cifrada y protocolo E2E"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+getrandom.workspace = true
+data-encoding.workspace = true
+sha2.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+chacha20poly1305.workspace = true
+ed25519-dalek.workspace = true
+hpke.workspace = true
+argon2.workspace = true
+rusqlite.workspace = true
+libc.workspace = true
+unicode-normalization = "0.1"
+subtle = "2.6"
+# Ya está en el árbol por reqwest y tauri: validar las URLs del relay con el mismo parser.
+url = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_ErrorReporting"] }
