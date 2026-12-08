@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import type { EscribaLicenseStatus, EscribaTemplate } from '../../../escriba/preload'
+import type { EscribaLicenseStatus } from '../../../escriba/preload'
 
 function cleanError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
 }
 
-export function LicenseAndTemplatesModal({
+export function LicenseAndVaultModal({
   onClose,
   onLicenseChange,
 }: {
@@ -14,8 +14,6 @@ export function LicenseAndTemplatesModal({
   onLicenseChange: (st: EscribaLicenseStatus) => void
 }) {
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
-  const [templates, setTemplates] = useState<EscribaTemplate[]>([])
-  const [selectedTpl, setSelectedTpl] = useState('general')
   const [keyInput, setKeyInput] = useState('')
   const [curPass, setCurPass] = useState('')
   const [newPass, setNewPass] = useState('')
@@ -24,22 +22,8 @@ export function LicenseAndTemplatesModal({
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
-    void Promise.all([
-      window.escriba.license.status(),
-      window.escriba.templates.list(),
-      window.escriba.templates.selected(),
-    ]).then(([lic, tpls, sel]) => {
-      setLicense(lic)
-      setTemplates(tpls)
-      setSelectedTpl(sel)
-    })
+    void window.escriba.license.status().then(setLicense)
   }, [])
-
-  async function selectTemplate(id: string) {
-    const saved = await window.escriba.templates.select(id)
-    setSelectedTpl(saved)
-    setNotice('Plantilla de resumen actualizada.')
-  }
 
   async function activateLicense(e: React.FormEvent) {
     e.preventDefault()
@@ -52,7 +36,7 @@ export function LicenseAndTemplatesModal({
       setLicense(st)
       onLicenseChange(st)
       setKeyInput('')
-      setNotice('Licencia activada y verificada con Ed25519.')
+      setNotice('Licencia activada y verificada.')
     } catch (err) {
       setError(cleanError(err))
     } finally {
@@ -82,33 +66,12 @@ export function LicenseAndTemplatesModal({
     <div className="escriba-modal-backdrop" onClick={onClose}>
       <div className="escriba-modal escriba-stack" data-testid="escriba-settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="escriba-row between">
-          <h2>Escriba — Plantillas, Licencia y Bóveda</h2>
+          <h2>Cuenta y bóveda</h2>
           <button type="button" className="escriba-btn escriba-btn-ghost escriba-btn-sm" onClick={onClose}>Cerrar</button>
         </div>
 
         {error && <div className="escriba-alert" role="alert">{error}</div>}
         {notice && <div className="escriba-notice" role="status">{notice}</div>}
-
-        <div className="escriba-list-item escriba-stack">
-          <h3>Plantilla de resumen local</h3>
-          <p className="escriba-muted">Define la estructura con la que Escriba redacta los resúmenes nuevos.</p>
-          <div className="escriba-stack" style={{ gap: 8 }}>
-            {templates.map((tpl) => (
-              <label key={tpl.id} className="escriba-check" style={{ alignItems: 'flex-start' }}>
-                <input
-                  type="radio"
-                  name="escriba-template"
-                  checked={selectedTpl === tpl.id}
-                  onChange={() => void selectTemplate(tpl.id)}
-                />
-                <div>
-                  <div style={{ fontWeight: 600 }}>{tpl.label}</div>
-                  <div className="escriba-muted">{tpl.description}</div>
-                </div>
-              </label>
-            ))}
-          </div>
-        </div>
 
         <div className="escriba-list-item escriba-stack">
           <div className="escriba-row between">
@@ -126,7 +89,7 @@ export function LicenseAndTemplatesModal({
           {license?.notice && <p className="escriba-error-inline">{license.notice}</p>}
           <form onSubmit={activateLicense} className="escriba-row">
             <input
-              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-hoja)', color: 'var(--escriba-tinta)', fontSize: 12 }}
+              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-papel)', color: 'var(--escriba-tinta)', fontSize: 12 }}
               className="escriba-mono"
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
@@ -156,14 +119,14 @@ export function LicenseAndTemplatesModal({
           <div className="escriba-row">
             <input
               type="password"
-              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-hoja)', color: 'var(--escriba-tinta)', fontSize: 12 }}
+              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-papel)', color: 'var(--escriba-tinta)', fontSize: 12 }}
               value={curPass}
               onChange={(e) => setCurPass(e.target.value)}
               placeholder="Contraseña actual"
             />
             <input
               type="password"
-              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-hoja)', color: 'var(--escriba-tinta)', fontSize: 12 }}
+              style={{ flex: 1, padding: '7px 10px', borderRadius: 6, border: '1px solid var(--escriba-linea-fuerte)', background: 'var(--escriba-papel)', color: 'var(--escriba-tinta)', fontSize: 12 }}
               value={newPass}
               onChange={(e) => setNewPass(e.target.value)}
               placeholder="Nueva contraseña (mín. 10)"

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EscribaLicenseStatus, EscribaSyncStatus, EscribaVaultStatus } from '../../../escriba/preload'
 import { ContactsModal } from './ContactsModal'
-import { LicenseAndTemplatesModal } from './LicenseModal'
+import { LicenseAndVaultModal } from './LicenseModal'
 import { SessionDivisionModal } from './SessionDivisionModal'
 import { VaultGate } from './VaultGate'
 import './theme.css'
@@ -162,7 +162,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
             </button>
           )}
           <button type="button" className="escriba-pill-btn" onClick={() => setPanel('license')}>
-            Escriba
+            Cuenta
           </button>
           <button
             type="button"
@@ -196,7 +196,7 @@ export function EscribaShell({ children }: { children: ReactNode }) {
       )}
 
       {panel === 'license' && (
-        <LicenseAndTemplatesModal
+        <LicenseAndVaultModal
           onClose={() => setPanel(null)}
           onLicenseChange={(st) => setLicense(st)}
         />

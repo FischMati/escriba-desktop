@@ -50,10 +50,10 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     await expect(page.getByTestId('escriba-contacts-modal')).toBeVisible()
     await page.getByTestId('escriba-contacts-modal').getByRole('button', { name: 'Cerrar' }).click()
 
-    await page.getByTestId('escriba-toolbar').getByRole('button', { name: 'Escriba' }).click()
+    await page.getByTestId('escriba-toolbar').getByRole('button', { name: 'Cuenta' }).click()
     await expect(page.getByTestId('escriba-settings-modal')).toBeVisible()
-    await page.getByTestId('escriba-settings-modal').getByText('Nota clínica / sesión').click()
-    await expect(page.getByTestId('escriba-settings-modal').getByText('Plantilla de resumen actualizada.')).toBeVisible()
+    await expect(page.getByTestId('escriba-settings-modal')).toContainText('Cuenta y bóveda')
+    await expect(page.getByTestId('escriba-settings-modal')).not.toContainText('Plantilla')
     await page.getByTestId('escriba-settings-modal').getByRole('button', { name: 'Cerrar' }).click()
 
     // Bloquear mediante botón en barra vuelve a la compuerta de bóveda.

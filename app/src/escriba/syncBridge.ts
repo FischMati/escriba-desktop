@@ -2,7 +2,6 @@ import { ipcMain } from 'electron'
 import type { Store } from '../main/store'
 import { loadEscribaBridge, type EscribaNativeBridge, type SyncStatusDto } from './bridge'
 import { importLegacySessionsIntoStore } from './legacyMigration'
-import { getSelectedTemplateId, initTemplateStore, listEscribaTemplates, setSelectedTemplateId } from './templates'
 
 export type EscribaIpcDeps = {
   store: Store
@@ -155,7 +154,6 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   syncMeetingUpdate: (meetingId: string, debounceMs?: number) => void
 } {
   const getBridge = deps.bridgeLoader ?? loadEscribaBridge
-  initTemplateStore(deps.userDataDir())
 
   let lastSyncStatus: SyncStatusDto = { ...DEFAULT_SYNC_STATUS }
   let ticking = false
@@ -272,11 +270,6 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     getBridge().licenseActivate(deps.userDataDir(), String(args?.key ?? '')),
   )
   ipcMain.handle('escriba:license:remove', () => getBridge().licenseRemove(deps.userDataDir()))
-
-  // ---------- Plantillas de resumen Escriba ----------
-  ipcMain.handle('escriba:templates:list', () => listEscribaTemplates())
-  ipcMain.handle('escriba:templates:selected', () => getSelectedTemplateId())
-  ipcMain.handle('escriba:templates:select', (_e, args: { id: string }) => setSelectedTemplateId(String(args?.id ?? 'general')))
 
   // ---------- Sync E2EE ----------
   ipcMain.handle('escriba:sync:status', () => lastSyncStatus)

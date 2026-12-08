@@ -98,10 +98,21 @@ export function onLanguage(l: () => void) {
   return () => { listeners.delete(l) }
 }
 
-import { brandText } from '../escriba/brand'
+import { brandText, escribaOverride } from '../escriba/brand'
 
 /** The text in the current language */
-export const t = (text: string, vars?: Vars) => brandText(translate(tables, current, text, vars))
+export const t = (text: string, vars?: Vars) => {
+  const custom = escribaOverride(current, text)
+  if (custom !== undefined) {
+    return vars
+      ? custom.replace(/\{(\w+)\}/g, (all, k: string) => {
+          const v = vars[k]
+          return v === undefined ? all : typeof v === 'number' ? new Intl.NumberFormat(current).format(v) : v
+        })
+      : custom
+  }
+  return brandText(translate(tables, current, text, vars))
+}
 /** Marks text to translate where it's shown (lists and constants); returns it unchanged */
 export const msg = (text: string) => text
 

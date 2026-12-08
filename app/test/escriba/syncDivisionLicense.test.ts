@@ -6,12 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { loadEscribaBridge, type LegacyMeetingExport } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
 import { reconcileVaultIntoStore } from '../../src/escriba/syncBridge'
-import {
-  getSelectedTemplateId,
-  initTemplateStore,
-  listEscribaTemplates,
-  setSelectedTemplateId,
-} from '../../src/escriba/templates'
 import { enhancePrompt, transcriptHead } from '../../src/main/notes/enhance'
 import { openStore } from '../../src/main/store'
 
@@ -61,7 +55,6 @@ function tempDir(prefix: string): string {
 
 afterEach(() => {
   try { loadEscribaBridge().vaultLock() } catch { /* ignore */ }
-  setSelectedTemplateId('general')
   while (dirs.length) {
     const d = dirs.pop()!
     rmSync(d, { recursive: true, force: true })
@@ -110,34 +103,17 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
     expect(removed.allowsUse).toBe(true)
   })
 
-  it('conserva el prefijo de caché KV en plantillas Escriba y deja intacto general', () => {
-    const dir = tempDir('escriba-tpl-')
-    initTemplateStore(dir)
-    expect(getSelectedTemplateId()).toBe('general')
-    expect(listEscribaTemplates().map((t) => t.id)).toEqual(['general', 'clinico', 'acta', 'acciones'])
-
+  it('genera resúmenes usando exactamente el prompt y prefijo de caché KV nativos de Yogurt (sin plantillas propias)', () => {
     const transcript = 'You: Hola, ¿cómo venís esta semana?\nAna: Mejor, dormí más horas.'
-    const baseInput = {
+    const prompt = enhancePrompt({
       title: 'Sesión semanal',
       attendees: [],
       mine: 'Revisar sueño',
       transcript,
       language: 'Spanish',
-    }
-
-    const defaultPrompt = enhancePrompt(baseInput)
-    expect(defaultPrompt.startsWith(transcriptHead + transcript)).toBe(true)
-    expect(defaultPrompt).toContain('## Next steps')
-
-    setSelectedTemplateId('clinico')
-    const clinicoPrompt = enhancePrompt({ ...baseInput, note: 'Mantené un tono breve' })
-    expect(clinicoPrompt.startsWith(transcriptHead + transcript)).toBe(true)
-    expect(clinicoPrompt).toContain('## Foco y motivo de la sesión')
-    expect(clinicoPrompt).toContain('Mantené un tono breve')
-
-    // Recargar desde disco verifica persistencia de la plantilla elegida.
-    initTemplateStore(dir)
-    expect(getSelectedTemplateId()).toBe('clinico')
+    })
+    expect(prompt.startsWith(transcriptHead + transcript)).toBe(true)
+    expect(prompt).toContain('## Next steps')
   })
 
   it('refleja sesiones en vault.db, divide sesiones con firma Ed25519 y proyecta en yogurt.db cifrada sin cambiar su schema', async () => {

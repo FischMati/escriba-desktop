@@ -4,7 +4,6 @@ import { REWRITE_NOTE_MAX } from '../../shared/rewriteNote'
 import type { Person, Segment } from '../store'
 import { LOCALES } from '../../shared/i18n'
 import { respell, spellingLine, type MeetingWords } from '../vocab'
-import { buildEscribaTemplatePrompt } from '../../escriba/templates'
 
 /**
  * Enhanced notes: the person's own notes plus the transcript, written up by the notes model as Markdown.
@@ -103,8 +102,6 @@ function onlyOther(attendees: Person[], me = ''): string | undefined {
  * (names, title, the person's notes), then how to write.
  */
 export function enhancePrompt(i: PromptInput): string {
-  const custom = buildEscribaTemplatePrompt(i, transcriptHead)
-  if (custom) return [custom, ...rewriteInstruction(i.note)].join('\n')
   const lang = i.summaryLanguage || i.language || 'the language most of the transcript is in'
   const people = i.attendees.map((a) => a.name).filter(Boolean)
   const other = onlyOther(i.attendees, i.me)

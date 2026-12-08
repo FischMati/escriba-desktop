@@ -51,12 +51,6 @@ export type EscribaLicenseStatus = {
   allowsUse: boolean
 }
 
-export type EscribaTemplate = {
-  id: string
-  label: string
-  description: string
-}
-
 export type EscribaDivisionSegment = {
   seq: number
   startMs: number
@@ -118,11 +112,6 @@ export type EscribaApi = {
     activate: (key: string) => Promise<EscribaLicenseStatus>
     remove: () => Promise<EscribaLicenseStatus>
   }
-  templates: {
-    list: () => Promise<EscribaTemplate[]>
-    selected: () => Promise<string>
-    select: (id: string) => Promise<string>
-  }
 }
 
 export const escribaPreloadApi: EscribaApi = {
@@ -182,10 +171,5 @@ export const escribaPreloadApi: EscribaApi = {
     status: () => ipcRenderer.invoke('escriba:license:status'),
     activate: (key) => ipcRenderer.invoke('escriba:license:activate', { key }),
     remove: () => ipcRenderer.invoke('escriba:license:remove'),
-  },
-  templates: {
-    list: () => ipcRenderer.invoke('escriba:templates:list'),
-    selected: () => ipcRenderer.invoke('escriba:templates:selected'),
-    select: (id) => ipcRenderer.invoke('escriba:templates:select', { id }),
   },
 }

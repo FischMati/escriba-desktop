@@ -11,6 +11,7 @@ import { Logo } from '../../src/renderer/src/components/Logo'
 import { MeetingReminderSetting } from '../../src/renderer/src/components/MeetingReminderSetting'
 import { titleBarOverlay, windowChrome } from '../../src/main/windowChrome'
 import { escribaGranolaEnabled } from '../../src/escriba/disabledSurfaces'
+import { setLanguage, t } from '../../src/shared/i18n'
 
 const ALL_MISSING = {
   mic: 'unknown',
@@ -101,5 +102,17 @@ describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
     const logoHtml = renderToStaticMarkup(createElement(Logo, { size: 28 }))
     expect(logoHtml).toContain('aria-label="Escriba"')
     expect(logoHtml).not.toContain('#bff3e6')
+  })
+
+  it('usa textos naturales en español al descargar el modelo de resúmenes y mantiene enhance.ts sin plantillas', () => {
+    setLanguage('es')
+    const waitCopy = t("Your summary is waiting for Yogurt's AI to download.")
+    expect(waitCopy).toBe('Descargando el modelo de resúmenes…')
+    expect(waitCopy).not.toContain('espera a que se descargue la IA')
+    expect(t('Downloading AI · {percent}', { percent: '21 %' })).toBe('Descargando modelo local · 21 %')
+
+    const enhanceSrc = readFileSync(join(import.meta.dirname, '../../src/main/notes/enhance.ts'), 'utf8')
+    expect(enhanceSrc).not.toContain('escriba/templates')
+    expect(enhanceSrc).not.toContain('buildEscribaTemplatePrompt')
   })
 })
