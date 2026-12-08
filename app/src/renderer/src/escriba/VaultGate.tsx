@@ -14,25 +14,15 @@ function errorMessage(err: unknown): string {
 
 function LogoMark() {
   return (
-    <svg width="30" height="30" viewBox="0 0 1024 1024" aria-hidden="true">
-      <defs>
-        <linearGradient id="escriba-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#14857a" />
-          <stop offset="1" stopColor="#0b4f4a" />
-        </linearGradient>
-      </defs>
-      <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#escriba-g)" />
-      <g fill="#f4fbf9">
+    <svg width="28" height="28" viewBox="0 0 1024 1024" aria-hidden="true">
+      <rect x="64" y="64" width="896" height="896" rx="200" fill="var(--escriba-sello)" />
+      <g fill="var(--escriba-hoja)">
         <rect x="262" y="430" width="64" height="164" rx="32" />
         <rect x="362" y="340" width="64" height="344" rx="32" />
-        <rect x="462" y="262" width="64" height="500" rx="32" opacity=".95" />
+        <rect x="462" y="262" width="64" height="500" rx="32" />
         <rect x="562" y="370" width="64" height="284" rx="32" />
         <rect x="662" y="452" width="64" height="120" rx="32" />
       </g>
-      <path
-        d="M694 690h64a26 26 0 0 1 26 26v84a26 26 0 0 1-26 26h-64a26 26 0 0 1-26-26v-84a26 26 0 0 1 26-26zm32-74a52 52 0 0 1 52 52v22h-26v-22a26 26 0 0 0-52 0v22h-26v-22a52 52 0 0 1 52-52z"
-        fill="#bff3e6"
-      />
     </svg>
   )
 }

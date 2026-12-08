@@ -194,7 +194,7 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
             <div className="settings-row">
               <label htmlFor="settings-theme" data-settings-keywords={[t('Light theme'), t('Dark theme')].join(' ')} className="settings-label settings-row-copy">{t('Appearance')}</label>
               <span className="settings-select-wrap">
-                <select id="settings-theme" data-testid="settings-theme" value={prefs?.theme ?? 'system'} disabled={!prefs || general.busy('settings-theme-retry')}
+                <select id="settings-theme" data-testid="settings-theme" value={prefs?.theme ?? 'dark'} disabled={!prefs || general.busy('settings-theme-retry')}
                   onChange={(e) => theme(e.target.value as Theme)} className="settings-select">
                   {THEMES().map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                 </select>
@@ -233,7 +233,7 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
               <SettingsToggle data-testid="menu-bar-toggle" role="switch" aria-checked={!!prefs?.showInMenuBar} aria-label={trayLabel()} onClick={menuBar}
                 className="settings-toggle"><span className="settings-toggle-knob" /></SettingsToggle>
             </div>}
-            <NextMeetingSetting visible={!!prefs?.showInMenuBar} on={prefs?.showNextMeeting ?? true} onChange={on => general.save(async () => {
+            <NextMeetingSetting visible={window.yogurt.capabilities.calendar && !!prefs?.showInMenuBar} on={prefs?.showNextMeeting ?? true} onChange={on => general.save(async () => {
               await window.yogurt.settings.setShowNextMeeting(on)
               setPrefs(p => p && { ...p, showNextMeeting: on })
             }, 'settings-next-meeting-retry')} />
@@ -390,7 +390,7 @@ export function Settings({ revision = 0, indexing = false, focus, shortcuts }: {
             }} />
           </LoadingContent></div>
           <ModelsSettings />
-          <ImportSettings reveal={focus === 'import' && storageReady && !!perms} />
+          {window.yogurt.capabilities.granola && <ImportSettings reveal={focus === 'import' && storageReady && !!perms} />}
           <Backup onImported={() => { void window.yogurt.settings.get().then(setPrefs) }} />
           <p className="settings-privacy">{t("Meetings you remove stay in the Trash for {count} days, then they're deleted for good.", { count: TRASH_DAYS })}</p>
           <p className="settings-privacy"><Lock size={12} aria-hidden="true" />{t('Yogurt stores your meetings, notes and audio on this computer.')}</p>

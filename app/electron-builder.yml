@@ -63,8 +63,6 @@ mac:
     LSUIElement: false
     NSMicrophoneUsageDescription: Escriba graba tu micrófono en llamadas y sesiones para transcribirlas localmente. Tu audio nunca sale de tu Mac.
     NSAudioCaptureUsageDescription: Escriba captura el audio de tus llamadas para transcribir a la otra persona localmente. Nada sale de tu Mac.
-    NSCalendarsFullAccessUsageDescription: Escriba lee tu calendario para poner título a tus notas y reconocer participantes. Nada sale de tu Mac.
-    NSCalendarsUsageDescription: Escriba lee tu calendario para poner título a tus notas y reconocer participantes. Nada sale de tu Mac.
     NSAppleEventsUsageDescription: Escriba verifica el título de la pestaña del navegador para detectar llamadas y pausar música mientras graba.
     NSCameraUsageDescription: Escriba no usa la cámara.
     NSBluetoothAlwaysUsageDescription: Escriba no usa Bluetooth.

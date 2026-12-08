@@ -6,8 +6,8 @@ import { spokenOf, type Spoken } from '../shared/spoken'
 import { isRecordingIndicator, type RecordingIndicator, type TranscriptionTiming, type SummaryTiming } from '../shared/types'
 import type { MeetingReminders } from '../shared/preCall'
 
-/** theme: light or dark regardless of the system; follows the system when left out. language: the interface's, the computer's when left out */
-export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what the person is called in their meetings; their Mac's full name when left out */ myName?: string
+/** theme: light, dark, or system; defaults to dark (Escriba dark mode) when left out. language: the interface's, the computer's when left out */
+export type Settings = { theme?: 'light' | 'dark' | 'system'; language?: string; /** what the person is called in their meetings; their Mac's full name when left out */ myName?: string
   /** the first-run questions were shown (answered or put off): never asked again */
   welcomed?: boolean
   /** Only a new profile gets this marker; it survives permission restarts until onboarding finishes or a reminder choice is made. */

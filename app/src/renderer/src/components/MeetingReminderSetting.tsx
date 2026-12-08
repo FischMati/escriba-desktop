@@ -12,19 +12,21 @@ export function MeetingReminderSetting({ value, disabled, calendar, onChange, on
   onConnect(): void
 }) {
   const id = useId()
-  const before = value === 'before-calendar'
+  const calendarOn = globalThis.window?.yogurt?.capabilities?.calendar !== false
+  const effective: MeetingReminders = !calendarOn && value === 'before-calendar' ? 'on-call' : value
+  const before = calendarOn && effective === 'before-calendar'
   return <div className="settings-row meeting-reminder-setting">
     <div className="settings-row-copy">
       <label htmlFor={id} className="settings-label">{t('Meeting reminders')}</label>
-      <p id={`${id}-description`} className="settings-description">{value === 'off' ? t('Start and finish recordings yourself.')
+      <p id={`${id}-description`} className="settings-description">{effective === 'off' ? t('Start and finish recordings yourself.')
         : before ? t('Reminds you 3 minutes before, joins with one click and records automatically when the call starts.') : t('Asks you to record when a call starts.')}</p>
     </div>
     <span className="settings-select-wrap">
-      <select id={id} data-testid="detect-meetings" aria-describedby={`${id}-description`} value={value} disabled={disabled}
+      <select id={id} data-testid="detect-meetings" aria-describedby={`${id}-description`} value={effective} disabled={disabled}
         onChange={event => onChange(event.target.value as MeetingReminders)} className="settings-select">
         <option value="off">{t('Off')}</option>
         <option value="on-call">{t('When a call starts')}</option>
-        <option value="before-calendar">{t('Remind, join and record')}</option>
+        {calendarOn && <option value="before-calendar">{t('Remind, join and record')}</option>}
       </select><ChevronDown size={14} aria-hidden="true" />
     </span>
     {before && calendar && calendar !== 'granted' && <div className="meeting-reminder-calendar">

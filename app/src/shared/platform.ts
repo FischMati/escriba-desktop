@@ -10,6 +10,8 @@ export type Capabilities = {
   calendar: boolean
   /** the calendar comes from a pasted private calendar address (Windows and Linux: no system calendar to read) */
   calendarLink: boolean
+  /** importing notes from Granola (disabled in Escriba) */
+  granola?: boolean
   /** names of the people in a call, read through Accessibility, and that permission */
   callNames: boolean
   /**
@@ -26,8 +28,8 @@ export type Capabilities = {
 
 export function capabilities(platform: string): Capabilities {
   const mac = platform === 'darwin'
-  // Linux reads call names through AT-SPI, Windows through UI Automation (yogurt-system call-watch), the same WatchLine JSON as the Mac
-  return { calendar: true, calendarLink: !mac, callNames: mac || platform === 'linux' || platform === 'win32', permissionPrompts: mac, mediaPause: mac }
+  // Escriba desactiva calendario y Granola sin borrar módulos upstream; conserva detección de llamadas y nombres.
+  return { calendar: false, calendarLink: false, granola: false, callNames: mac || platform === 'linux' || platform === 'win32', permissionPrompts: mac, mediaPause: mac }
 }
 
 /** permission kinds Windows has a Settings page for (main/permissions.ts WINDOWS_SETTINGS has their links) */

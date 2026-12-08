@@ -19,6 +19,22 @@ export function EscribaShell({ children }: { children: ReactNode }) {
   const [license, setLicense] = useState<EscribaLicenseStatus | null>(null)
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null)
 
+  // Sincroniza data-theme con la preferencia de Escriba (oscuro por defecto) y cambios de nativeTheme.
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const apply = (mode: 'dark' | 'light' | 'system') => {
+      document.documentElement.dataset.theme = mode === 'system' ? (mq.matches ? 'dark' : 'light') : mode
+    }
+    void window.yogurt?.settings?.get?.()
+      .then((s) => apply(s.theme ?? 'dark'))
+      .catch(() => apply('dark'))
+    const onChange = () => {
+      document.documentElement.dataset.theme = mq.matches ? 'dark' : 'light'
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
   useEffect(() => {
     let alive = true
     const api = window.escriba?.vault

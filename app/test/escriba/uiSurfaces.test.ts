@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { capabilities, supportedKinds } from '../../src/shared/platform'
+import { firstRunPlan } from '../../src/shared/onboarding'
+import { MARK, MARK_TILE } from '../../src/shared/logo'
+import { BootScreen, MacLaunch } from '../../src/renderer/src/components/BootScreen'
+import { Logo } from '../../src/renderer/src/components/Logo'
+import { MeetingReminderSetting } from '../../src/renderer/src/components/MeetingReminderSetting'
+import { titleBarOverlay, windowChrome } from '../../src/main/windowChrome'
+import { escribaGranolaEnabled } from '../../src/escriba/disabledSurfaces'
+
+const ALL_MISSING = {
+  mic: 'unknown',
+  systemAudio: 'unknown',
+  calendar: 'unknown',
+  notifications: 'unknown',
+  accessibility: 'unknown',
+} as const
+
+describe('Escriba disabled surfaces (Calendario y Granola)', () => {
+  it('desactiva calendar, calendarLink y granola en macOS y Windows', () => {
+    for (const os of ['darwin', 'win32', 'linux']) {
+      const caps = capabilities(os)
+      expect(caps.calendar).toBe(false)
+      expect(caps.calendarLink).toBe(false)
+      expect(caps.granola).toBe(false)
+      expect(supportedKinds(caps)).not.toContain('calendar')
+    }
+    expect(escribaGranolaEnabled()).toBe(false)
+  })
+
+  it('el onboarding nunca incluye paso de calendario ni de Granola', async () => {
+    for (const os of ['darwin', 'win32']) {
+      const caps = capabilities(os)
+      const plan = await firstRunPlan({
+        granola: !!caps.granola,
+        ask: true,
+        welcomed: false,
+        introSeen: false,
+        status: ALL_MISSING,
+        kinds: supportedKinds(caps),
+      })
+      expect(plan.granola).toBeUndefined()
+      expect(plan.steps.map((s) => s.kind)).not.toContain('calendar')
+    }
+  })
+
+  it('oculta la opción before-calendar en MeetingReminderSetting cuando calendar está apagado', () => {
+    const prev = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = { yogurt: { capabilities: capabilities('darwin') } }
+    try {
+      const html = renderToStaticMarkup(
+        createElement(MeetingReminderSetting, {
+          value: 'before-calendar',
+          onChange: () => {},
+          onConnect: () => {},
+        }),
+      )
+      expect(html).not.toContain('before-calendar')
+      expect(html).toContain('value="on-call"')
+    } finally {
+      ;(globalThis as { window?: unknown }).window = prev
+    }
+  })
+})
+
+describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
+  it('usa los tokens exactos del dark mode de Escriba en theme.css y windowChrome', () => {
+    const css = readFileSync(join(import.meta.dirname, '../../src/renderer/src/escriba/theme.css'), 'utf8')
+    expect(css).toContain('--bg: #15191d;')
+    expect(css).toContain('--card: #1d2227;')
+    expect(css).toContain('--control: #252c32;')
+    expect(css).toContain('--line: #39434a;')
+    expect(css).toContain('--ink: #eaf1f4;')
+    expect(css).toContain('--muted: #acbac4;')
+    expect(css).toContain('--accent: #b1cfe3;')
+    expect(css).toContain('--accent-soft: #2a3b46;')
+    expect(css).toContain('--danger: #f2a79c;')
+    expect(css).not.toContain('#5fa88f')
+    expect(css).not.toContain('#2f6b5a')
+
+    expect(windowChrome('darwin', true).backgroundColor).toBe('#15191d')
+    expect(titleBarOverlay(true)).toMatchObject({ color: '#15191d', symbolColor: '#eaf1f4' })
+  })
+
+  it('muestra la marca oficial de Escriba (y nunca la de Yogurt) en BootScreen, MacLaunch y Logo', () => {
+    const bootHtml = renderToStaticMarkup(createElement(BootScreen))
+    expect(bootHtml).toContain('aria-label="Escriba"')
+    expect(bootHtml).toContain(MARK_TILE)
+    expect(bootHtml).not.toContain('Yogurt')
+
+    const macHtml = renderToStaticMarkup(createElement(MacLaunch, { active: true }))
+    expect(macHtml).toContain('aria-label="Escriba"')
+    expect(macHtml).not.toContain('Yogurt')
+
+    // MARK no es el blob Glug de Yogurt
+    expect(MARK).not.toContain('M61 170')
+    const logoHtml = renderToStaticMarkup(createElement(Logo, { size: 28 }))
+    expect(logoHtml).toContain('aria-label="Escriba"')
+    expect(logoHtml).not.toContain('#bff3e6')
+  })
+})

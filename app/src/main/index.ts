@@ -120,7 +120,7 @@ import { hookCompanion } from './companion/ipc'
 import { companionWanted } from './companion/gate'
 import { createEscribaSetup, escribaCatalog, type EscribaSetup } from '../escriba/qwen3Setup'
 import { createQwen3Asr } from '../escriba/qwen3Asr'
-import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
+import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaGranolaEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledGranolaIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
 import { createVaultGate } from '../escriba/vaultGate'
 import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
 import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptFinishedMeetingsInDir, encryptMeetingAudio } from '../escriba/encryptedAudio'
@@ -462,7 +462,7 @@ function startDetection(refreshCalendarLinks: () => void) {
   let suspended = false, locked = !isFake() && powerMonitor.getSystemIdleState(1) === 'locked'
   const preCall = createPreCall({
     now,
-    enabled: () => meetingRemindersSetting(loadSettings(join(userDataDir(), 'settings.json'))) === 'before-calendar',
+    enabled: () => caps.calendar && meetingRemindersSetting(loadSettings(join(userDataDir(), 'settings.json'))) === 'before-calendar',
     ready: () => BACKGROUND ? 'background' : suspended ? 'suspended' : locked ? 'locked' : onboardingShowing() ? 'onboarding' : activeMeeting() ? 'recording' : true,
     diagnose: (event, gate) => preCallLog('gate', `state=${gate}`, event.id),
     read: () => signals.read(now()),
@@ -623,7 +623,7 @@ function startDetection(refreshCalendarLinks: () => void) {
   ipcMain.handle('meetings:retry-stop-save', (_e, id: unknown) => isId(id) && retryStopSave(id))
   // the menu bar: open, new note or stop, quit; Yogurt stays there with its window closed
   const tray = createTray({
-    show: !BACKGROUND, visible: visibility.showInMenuBar, showNextMeeting: preferences.showNextMeeting,
+    show: !BACKGROUND, visible: visibility.showInMenuBar, showNextMeeting: caps.calendar && preferences.showNextMeeting,
     recordingIndicatorVisible: () => recordingIndicator !== 'off',
     open: () => { presented++; showMain() },
     newNote: () => { if (!activeMeeting()) begin({ title: '', event: null, app: null }) },
@@ -713,8 +713,8 @@ app.whenReady().then(async () => {
   // Repair conflicting saved choices before the first window or recording.
   const visible = migrateVisibility(join(userDataDir(), 'settings.json'), settings, platform)
   setDockVisible(visible.showInDock)
-  // the theme picked in Settings; the system's when none
-  nativeTheme.themeSource = settings.theme ?? 'system'
+  // Escriba usa modo oscuro por defecto (paleta dark de Escriba); el usuario puede cambiarlo en Ajustes.
+  nativeTheme.themeSource = settings.theme ?? 'dark'
   setLanguage(localeOf(settings, systemLocale()))
   updateMainMenu = installAppMenu(() => win, showMain, process.platform)
   // the interface language's generic titles, so one Yogurt gave in that language is known as generic
@@ -740,7 +740,7 @@ app.whenReady().then(async () => {
     file: join(userDataDir(), 'settings.json'), get: getCalendar, seal: sealSecret, open: openSecret,
   }) : null
   if (calendarLinks) setCalendarLinkSource(calendarLinks, { alongside: !caps.calendarLink })
-  const usedGranola = isFake() ? process.env.YOGURT_FAKE_GRANOLA === '1' : granolaUsed()
+  const usedGranola = !!caps.granola && escribaGranolaEnabled() && (isFake() ? process.env.YOGURT_FAKE_GRANOLA === '1' : granolaUsed())
   // set once the voice model's download exists, further down
   let speakersApartChanged: (() => void) | undefined
   const preferences = hookPreferences({
@@ -1266,14 +1266,18 @@ app.whenReady().then(async () => {
     setSummaryTiming: v => preferences.setSummaryTiming(v),
   }
   const importer = meetingImporter({ store, me, app: meetingActions }, () => undefined, () => {})
-  const granolaRows = () => store.db.prepare("SELECT source_id, attendees FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*'").all() as { source_id: string; attendees: string }[]
-  hookGranola({
-    settingsFile, usedGranola, window: () => win, save: importer.one,
-    sourceIds: () => granolaRows().map(row => row.source_id),
-    garbledSourceIds: () => granolaRows().filter(row => garbledPeople(JSON.parse(row.attendees))).map(row => row.source_id),
-    recording: () => !!activeMeeting() || !!resumingId,
-    previouslyImported: () => !!store.db.prepare("SELECT 1 FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*' LIMIT 1").get(),
-  })
+  if (caps.granola && escribaGranolaEnabled()) {
+    const granolaRows = () => store.db.prepare("SELECT source_id, attendees FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*'").all() as { source_id: string; attendees: string }[]
+    hookGranola({
+      settingsFile, usedGranola, window: () => win, save: importer.one,
+      sourceIds: () => granolaRows().map(row => row.source_id),
+      garbledSourceIds: () => granolaRows().filter(row => garbledPeople(JSON.parse(row.attendees))).map(row => row.source_id),
+      recording: () => !!activeMeeting() || !!resumingId,
+      previouslyImported: () => !!store.db.prepare("SELECT 1 FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*' LIMIT 1").get(),
+    })
+  } else {
+    registerDisabledGranolaIpc()
+  }
   // MCP desactivado por defecto en Escriba para no exponer la bóveda descifrada a procesos externos.
   if (escribaMcpEnabled()) {
     void hookMcp({
