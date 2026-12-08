@@ -11,6 +11,7 @@ import { Logo } from '../../src/renderer/src/components/Logo'
 import { MeetingReminderSetting } from '../../src/renderer/src/components/MeetingReminderSetting'
 import { titleBarOverlay, windowChrome } from '../../src/main/windowChrome'
 import { escribaGranolaEnabled } from '../../src/escriba/disabledSurfaces'
+import { resolveLegacyEscribaDir, resolveLegacyModelsDir } from '../../src/escriba/legacyPaths'
 import { setLanguage, t } from '../../src/shared/i18n'
 
 const ALL_MISSING = {
@@ -114,5 +115,61 @@ describe('Escriba paleta dark mode (indice.css) y logo de arranque', () => {
     const enhanceSrc = readFileSync(join(import.meta.dirname, '../../src/main/notes/enhance.ts'), 'utf8')
     expect(enhanceSrc).not.toContain('escriba/templates')
     expect(enhanceSrc).not.toContain('buildEscribaTemplatePrompt')
+  })
+})
+
+describe('Escriba rutas legacy v0.1.x (Windows LocalAppData vs Roaming)', () => {
+  it('en Windows prioriza LOCALAPPDATA\\com.fischmati.escriba sobre APPDATA (Roaming) para bóveda y modelos', () => {
+    const localBase = '/fake-win/Users/Farid/AppData/Local'
+    const roamingBase = '/fake-win/Users/Farid/AppData/Roaming'
+    const env = { LOCALAPPDATA: localBase, APPDATA: roamingBase }
+    const existing = new Set([
+      join(localBase, 'com.fischmati.escriba', 'vault.db'),
+      join(localBase, 'com.fischmati.escriba', 'models'),
+      join(roamingBase, 'com.fischmati.escriba', 'vault.db'),
+    ])
+    const exists = (p: string) => existing.has(p)
+
+    expect(
+      resolveLegacyEscribaDir({ platform: 'win32', env, appData: roamingBase, marker: 'vault.db', exists }),
+    ).toBe(join(localBase, 'com.fischmati.escriba'))
+
+    expect(
+      resolveLegacyModelsDir({ platform: 'win32', env, appData: roamingBase, exists }),
+    ).toBe(join(localBase, 'com.fischmati.escriba', 'models'))
+  })
+
+  it('en Windows usa APPDATA (Roaming) solo como fallback si vault.db o models existen ahí y no en Local', () => {
+    const localBase = '/fake-win/Users/Farid/AppData/Local'
+    const roamingBase = '/fake-win/Users/Farid/AppData/Roaming'
+    const env = { LOCALAPPDATA: localBase, APPDATA: roamingBase }
+    const existing = new Set([
+      join(roamingBase, 'com.fischmati.escriba', 'vault.db'),
+      join(roamingBase, 'com.fischmati.escriba', 'models'),
+    ])
+    const exists = (p: string) => existing.has(p)
+
+    expect(
+      resolveLegacyEscribaDir({ platform: 'win32', env, appData: roamingBase, marker: 'vault.db', exists }),
+    ).toBe(join(roamingBase, 'com.fischmati.escriba'))
+
+    expect(
+      resolveLegacyModelsDir({ platform: 'win32', env, appData: roamingBase, exists }),
+    ).toBe(join(roamingBase, 'com.fischmati.escriba', 'models'))
+  })
+
+  it('en Windows sin archivos previos devuelve LOCALAPPDATA como destino preferido y en macOS mantiene Application Support', () => {
+    const localBase = '/fake-win/Users/Farid/AppData/Local'
+    const roamingBase = '/fake-win/Users/Farid/AppData/Roaming'
+    const env = { LOCALAPPDATA: localBase, APPDATA: roamingBase }
+    const never = () => false
+
+    expect(
+      resolveLegacyEscribaDir({ platform: 'win32', env, appData: roamingBase, marker: 'vault.db', exists: never }),
+    ).toBe(join(localBase, 'com.fischmati.escriba'))
+
+    expect(
+      resolveLegacyEscribaDir({ platform: 'darwin', env: {}, home: '/Users/matias', exists: never }),
+    ).toBe('/Users/matias/Library/Application Support/com.fischmati.escriba')
   })
 })

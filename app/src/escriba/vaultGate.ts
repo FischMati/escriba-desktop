@@ -4,6 +4,7 @@ import { isFake, userDataDir } from '../main/paths'
 import { relaunchOptions, stripAppImageEnv } from '../main/relaunch'
 import { loadEscribaBridge, type EscribaNativeBridge, type VaultProfile, type VaultStatusInfo } from './bridge'
 import { openVaultDatabase } from './encryptedDb'
+import { resolveLegacyEscribaDir } from './legacyPaths'
 import type { DbFactory } from '../main/store'
 
 const DEFAULT_AUTOLOCK_MS = 15 * 60_000
@@ -14,8 +15,10 @@ export type GateStatus = VaultStatusInfo & {
 }
 
 export function legacyEscribaDir(): string {
-  if (process.env.ESCRIBA_LEGACY_DIR) return process.env.ESCRIBA_LEGACY_DIR
-  return join(app.getPath('appData'), 'com.fischmati.escriba')
+  return (
+    resolveLegacyEscribaDir({ appData: app.getPath('appData'), marker: 'vault.db' }) ??
+    join(app.getPath('appData'), 'com.fischmati.escriba')
+  )
 }
 
 export function isVaultGateBypassed(): boolean {

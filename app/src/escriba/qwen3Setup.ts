@@ -1,16 +1,13 @@
 import type { Catalog, CatalogAsr } from '@yogurt/picker'
 import { copyFileSync, existsSync, linkSync, mkdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ensureFile, fileNameFor, isVerified, type DownloadDeps } from '../main/downloader'
 import { friendly, SetupController, type Installed, type SetupDeps } from '../main/setup'
 import type { SetupState } from '../shared/types'
+import { resolveLegacyModelsDir } from './legacyPaths'
 
 function legacyModelsDir(): string | undefined {
-  if (process.env.ESCRIBA_LEGACY_DIR) return join(process.env.ESCRIBA_LEGACY_DIR, 'models')
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'com.fischmati.escriba', 'models')
-  if (process.platform === 'win32' && process.env.APPDATA) return join(process.env.APPDATA, 'com.fischmati.escriba', 'models')
-  return undefined
+  return resolveLegacyModelsDir()
 }
 
 /**
