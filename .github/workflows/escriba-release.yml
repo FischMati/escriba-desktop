@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-mac:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +43,10 @@ jobs:
           if [ -n "${CSC_LINK:-}" ]; then
             pnpm exec electron-builder --mac dmg zip --arm64 --publish never
           else
-            pnpm exec electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=null -c.dmg.sign=false
+            pnpm exec electron-builder --mac dir --arm64 --publish never -c.mac.identity=null
+            codesign --force --deep --sign - dist/mac-arm64/Escriba.app
+            codesign --verify --deep --strict dist/mac-arm64/Escriba.app
+            pnpm exec electron-builder --mac dmg zip --arm64 --prepackaged dist/mac-arm64/Escriba.app --publish never -c.mac.identity=null -c.dmg.sign=false
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -71,12 +74,13 @@ jobs:
           if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) { choco install nasm --no-progress -y }
           if (-not (Test-Path "C:\Strawberry\perl\bin\perl.exe")) { choco install strawberryperl --no-progress -y }
           if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) { choco install llvm --no-progress -y }
+          # NO agregar LLVM\bin ni Strawberry\c\bin al PATH para que CMake use MSVC cl.exe (no clang ni gcc/cmake de MinGW).
           Add-Content $env:GITHUB_PATH "C:\Strawberry\perl\bin"
-          Add-Content $env:GITHUB_PATH "C:\Strawberry\c\bin"
           Add-Content $env:GITHUB_PATH "C:\Program Files\NASM"
-          Add-Content $env:GITHUB_PATH "C:\Program Files\LLVM\bin"
           Add-Content $env:GITHUB_ENV "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
           Add-Content $env:GITHUB_ENV "PERL=C:\Strawberry\perl\bin\perl.exe"
+          Add-Content $env:GITHUB_ENV "CC=cl.exe"
+          Add-Content $env:GITHUB_ENV "CXX=cl.exe"
           ninja --version
           cmake --version
       - name: Instalar Vulkan SDK (aceleración GPU para Qwen3-ASR 1.7B)
