@@ -1,0 +1,237 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { loadEscribaBridge } from '../../src/escriba/bridge'
+import { openVaultDatabase } from '../../src/escriba/encryptedDb'
+import {
+  getSelectedTemplateId,
+  initTemplateStore,
+  listEscribaTemplates,
+  setSelectedTemplateId,
+} from '../../src/escriba/templates'
+import { enhancePrompt, transcriptHead } from '../../src/main/notes/enhance'
+import { openStore } from '../../src/main/store'
+
+function encodeUvarint(n: bigint): number[] {
+  const out: number[] = []
+  let v = n
+  while (v >= 0x80n) {
+    out.push(Number((v & 0x7fn) | 0x80n))
+    v >>= 7n
+  }
+  out.push(Number(v))
+  return out
+}
+
+function encodeZigzagI64(n: bigint): number[] {
+  const zz = n >= 0n ? n << 1n : ((-n) << 1n) - 1n
+  return encodeUvarint(zz)
+}
+
+function encodePostcardString(s: string): number[] {
+  const bytes = Buffer.from(s, 'utf8')
+  return [...encodeUvarint(BigInt(bytes.length)), ...bytes]
+}
+
+function issueTestLicense(
+  privateKey: ReturnType<typeof generateKeyPairSync>['privateKey'],
+  lic: { id: string; name: string; plan: string; issuedAt: number; expiresAt: number | null },
+): string {
+  const payload = Buffer.from([
+    ...encodePostcardString(lic.id),
+    ...encodePostcardString(lic.name),
+    ...encodePostcardString(lic.plan),
+    ...encodeZigzagI64(BigInt(lic.issuedAt)),
+    ...(lic.expiresAt == null ? [0] : [1, ...encodeZigzagI64(BigInt(lic.expiresAt))]),
+  ])
+  const signingInput = Buffer.concat([Buffer.from('escriba/v1/license', 'utf8'), payload])
+  const signature = sign(null, signingInput, privateKey)
+  return `ESCRIBA-${payload.toString('base64url')}.${signature.toString('base64url')}`
+}
+
+const dirs: string[] = []
+function tempDir(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(d)
+  return d
+}
+
+afterEach(() => {
+  try { loadEscribaBridge().vaultLock() } catch { /* ignore */ }
+  setSelectedTemplateId('general')
+  while (dirs.length) {
+    const d = dirs.pop()!
+    rmSync(d, { recursive: true, force: true })
+  }
+})
+
+describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de sesiones', () => {
+  it('gestiona prueba de 30 días y activa/verifica/rechaza licencias Ed25519 offline', () => {
+    const bridge = loadEscribaBridge()
+    const dir = tempDir('escriba-lic-')
+
+    // Genera un par de claves Ed25519 efímero para el emisor de prueba.
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+    const rawSpki = publicKey.export({ format: 'der', type: 'spki' })
+    // Los últimos 32 bytes de SPKI Ed25519 son la clave pública cruda.
+    const pubHex = rawSpki.subarray(rawSpki.length - 32).toString('hex')
+
+    const initial = bridge.licenseStatus(dir, pubHex)
+    expect(initial.state).toBe('trial')
+    expect(initial.allowsUse).toBe(true)
+    expect(initial.daysLeft).toBe(30)
+    expect(existsSync(join(dir, 'prueba.json'))).toBe(true)
+
+    const validKey = issueTestLicense(privateKey, {
+      id: 'LIC-TEST-01',
+      name: 'Consultorio Dra. Paz',
+      plan: 'personal',
+      issuedAt: Date.now() - 1000,
+      expiresAt: Date.now() + 90 * 86_400_000,
+    })
+
+    const active = bridge.licenseActivate(dir, validKey, pubHex)
+    expect(active.state).toBe('valid')
+    expect(active.allowsUse).toBe(true)
+    expect(active.name).toBe('Consultorio Dra. Paz')
+    expect(active.plan).toBe('personal')
+    expect(existsSync(join(dir, 'licencia.txt'))).toBe(true)
+
+    // Modificar 1 carácter de la firma debe ser rechazado.
+    const tampered = validKey.slice(0, -1) + (validKey.endsWith('A') ? 'B' : 'A')
+    expect(() => bridge.licenseActivate(dir, tampered, pubHex)).toThrow()
+
+    // Al quitar la licencia vuelve al estado de prueba sin borrar `prueba.json`.
+    const removed = bridge.licenseRemove(dir, pubHex)
+    expect(removed.state).toBe('trial')
+    expect(removed.allowsUse).toBe(true)
+  })
+
+  it('conserva el prefijo de caché KV en plantillas Escriba y deja intacto general', () => {
+    const dir = tempDir('escriba-tpl-')
+    initTemplateStore(dir)
+    expect(getSelectedTemplateId()).toBe('general')
+    expect(listEscribaTemplates().map((t) => t.id)).toEqual(['general', 'clinico', 'acta', 'acciones'])
+
+    const transcript = 'You: Hola, ¿cómo venís esta semana?\nAna: Mejor, dormí más horas.'
+    const baseInput = {
+      title: 'Sesión semanal',
+      attendees: [],
+      mine: 'Revisar sueño',
+      transcript,
+      language: 'Spanish',
+    }
+
+    const defaultPrompt = enhancePrompt(baseInput)
+    expect(defaultPrompt.startsWith(transcriptHead + transcript)).toBe(true)
+    expect(defaultPrompt).toContain('## Next steps')
+
+    setSelectedTemplateId('clinico')
+    const clinicoPrompt = enhancePrompt({ ...baseInput, note: 'Mantené un tono breve' })
+    expect(clinicoPrompt.startsWith(transcriptHead + transcript)).toBe(true)
+    expect(clinicoPrompt).toContain('## Foco y motivo de la sesión')
+    expect(clinicoPrompt).toContain('Mantené un tono breve')
+
+    // Recargar desde disco verifica persistencia de la plantilla elegida.
+    initTemplateStore(dir)
+    expect(getSelectedTemplateId()).toBe('clinico')
+  })
+
+  it('refleja sesiones en vault.db, divide sesiones con firma Ed25519 y proyecta en yogurt.db cifrada sin cambiar su schema', async () => {
+    const bridge = loadEscribaBridge()
+    const dir = tempDir('escriba-div-')
+    await bridge.vaultCreate(dir, 'Mati', 'clave-super-segura-2026')
+
+    // Configuración de sync y validación de relay URL.
+    const st0 = bridge.syncGetSettings()
+    expect(st0.syncEnabled).toBe(true)
+    expect(st0.relayUrl).toContain('https://')
+    const st1 = bridge.syncSaveSettings(false, 'https://relay.ejemplo.ar/')
+    expect(st1.syncEnabled).toBe(false)
+    expect(st1.relayUrl).toBe('https://relay.ejemplo.ar')
+    expect(() => bridge.syncSaveSettings(true, 'http://inseguro.ejemplo.ar')).toThrow()
+
+    const store = openStore(join(dir, 'yogurt.db'), (file) => openVaultDatabase(file))
+    try {
+      const startedAt = Date.now() - 3_600_000
+      const m = store.createMeeting({
+        title: 'Sesión doble',
+        startedAt,
+        endedAt: startedAt + 3_000_000,
+        eventId: null,
+        app: 'Google Meet',
+        attendees: [],
+        state: 'done',
+      })
+      store.setNotes(m.id, { mine: 'Nota manual del padre', enhanced: '## Resumen previo' })
+      store.addSegments([
+        { meetingId: m.id, track: 'me', startMs: 0, endMs: 4000, text: 'Primera parte inicio', speaker: 'me' },
+        { meetingId: m.id, track: 'them', startMs: 5000, endMs: 9000, text: 'Primera parte cierre', speaker: 'Lucía' },
+        { meetingId: m.id, track: 'me', startMs: 2_400_000, endMs: 2_405_000, text: 'Segunda sesión inicio', speaker: 'me' },
+        { meetingId: m.id, track: 'them', startMs: 2_406_000, endMs: 2_410_000, text: 'Segunda sesión cierre', speaker: 'Lucía' },
+      ])
+
+      const segs = store.segments(m.id).map((s) => ({
+        startMs: s.startMs,
+        endMs: s.endMs,
+        speaker: s.track === 'me' ? 'me' : s.speaker,
+        text: s.text,
+      }))
+      bridge.syncMirrorAndShare(m.id, m.title, 'es', m.startedAt, m.endedAt, JSON.stringify(segs), [])
+
+      const info = bridge.divisionInfo(m.id)
+      expect(info).not.toBeNull()
+      expect(info!.mine).toBe(true)
+      expect(info!.segments).toHaveLength(4)
+
+      // Ignorar un sugerido persiste en vault.db.
+      expect(bridge.divisionDismissSplit(m.id, 2)).toBe(true)
+      expect(bridge.divisionInfo(m.id)?.dismissed).toContain(2)
+
+      // Dividir en seq=2 (tercer fragmento).
+      const split = bridge.divisionSplit(m.id, 2)
+      expect(split.childId).toBeTruthy()
+      expect(split.parentSegments.map((s) => s.text)).toEqual(['Primera parte inicio', 'Primera parte cierre'])
+      expect(split.childSegments.map((s) => s.text)).toEqual(['Segunda sesión inicio', 'Segunda sesión cierre'])
+
+      // Proyección en yogurt.db cifrada conservando las notas del padre.
+      const oldSegs = store.segments(m.id, { hidden: true })
+      store.deleteSegments(oldSegs.map((s) => s.id))
+      store.addSegments(
+        split.parentSegments.map((s) => ({
+          meetingId: m.id,
+          track: s.speaker === 'me' ? 'me' : 'them',
+          startMs: s.startMs,
+          endMs: s.endMs,
+          text: s.text,
+          speaker: s.speaker,
+        })),
+      )
+      store.db
+        .prepare(
+          `INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, source)
+           VALUES (?, ?, ?, ?, NULL, ?, '[]', 'done', 'spanish', 'user', 'escriba-split')`,
+        )
+        .run(split.childId, split.childTitle, split.childStartedAt, m.endedAt, m.app)
+      store.addSegments(
+        split.childSegments.map((s) => ({
+          meetingId: split.childId,
+          track: s.speaker === 'me' ? 'me' : 'them',
+          startMs: s.startMs,
+          endMs: s.endMs,
+          text: s.text,
+          speaker: s.speaker,
+        })),
+      )
+
+      expect(store.notes(m.id).mine).toBe('Nota manual del padre')
+      expect(store.segments(m.id).map((s) => s.text)).toEqual(['Primera parte inicio', 'Primera parte cierre'])
+      expect(store.meeting(split.childId)?.source).toBe('escriba-split')
+      expect(store.segments(split.childId).map((s) => s.text)).toEqual(['Segunda sesión inicio', 'Segunda sesión cierre'])
+    } finally {
+      store.close()
+    }
+  })
+})

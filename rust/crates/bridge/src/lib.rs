@@ -7,8 +7,10 @@
 
 mod audio_crypto;
 mod keystore;
+mod licensing;
 mod qwen3;
 mod sqlcipher;
+mod sync_bridge;
 mod vault_state;
 
 use std::path::PathBuf;
@@ -337,4 +339,141 @@ pub async fn decrypt_audio_to_file(enc_path: String, dest_path: String) -> Resul
         ext: h.ext,
         chunk_size: h.chunk_size,
     })
+}
+
+// ---------- Fase 3: Licencias offline Ed25519 + Sync E2EE + Contactos + División ----------
+
+#[napi]
+pub fn license_status(data_dir: String, pubkey_hex: Option<String>) -> Result<serde_json::Value> {
+    let st = licensing::status(&PathBuf::from(data_dir), pubkey_hex.as_deref());
+    serde_json::to_value(st).map_err(err)
+}
+
+#[napi]
+pub fn license_activate(
+    data_dir: String,
+    key: String,
+    pubkey_hex: Option<String>,
+) -> Result<serde_json::Value> {
+    let st = licensing::activate(&PathBuf::from(data_dir), &key, pubkey_hex.as_deref()).map_err(err)?;
+    serde_json::to_value(st).map_err(err)
+}
+
+#[napi]
+pub fn license_remove(data_dir: String, pubkey_hex: Option<String>) -> Result<serde_json::Value> {
+    let st = licensing::remove(&PathBuf::from(data_dir), pubkey_hex.as_deref());
+    serde_json::to_value(st).map_err(err)
+}
+
+#[napi]
+pub fn sync_get_settings() -> Result<serde_json::Value> {
+    let st = sync_bridge::get_settings().map_err(err)?;
+    serde_json::to_value(st).map_err(err)
+}
+
+#[napi]
+pub fn sync_save_settings(
+    sync_enabled: Option<bool>,
+    relay_url: Option<String>,
+) -> Result<serde_json::Value> {
+    let st = sync_bridge::save_settings(sync_enabled, relay_url).map_err(err)?;
+    serde_json::to_value(st).map_err(err)
+}
+
+#[napi]
+pub fn contacts_list() -> Result<serde_json::Value> {
+    let list = sync_bridge::contacts_list().map_err(err)?;
+    serde_json::to_value(list).map_err(err)
+}
+
+#[napi]
+pub fn invites_list() -> Result<serde_json::Value> {
+    let list = sync_bridge::invites_list().map_err(err)?;
+    serde_json::to_value(list).map_err(err)
+}
+
+#[napi]
+pub async fn invite_create(label: Option<String>) -> Result<serde_json::Value> {
+    let (invite_id, code) = sync_bridge::invite_create(label).await.map_err(err)?;
+    Ok(serde_json::json!({ "inviteId": invite_id, "code": code }))
+}
+
+#[napi]
+pub fn invite_code(invite_id: String) -> Result<String> {
+    sync_bridge::invite_code(&invite_id).map_err(err)
+}
+
+#[napi]
+pub async fn invite_cancel(invite_id: String) -> Result<bool> {
+    sync_bridge::invite_cancel(invite_id).await.map_err(err)
+}
+
+#[napi]
+pub async fn invite_join(code: String) -> Result<serde_json::Value> {
+    let c = sync_bridge::invite_join(code).await.map_err(err)?;
+    serde_json::to_value(c).map_err(err)
+}
+
+#[napi]
+pub fn contact_verify(id: String, verified: bool) -> Result<serde_json::Value> {
+    let c = sync_bridge::contact_verify(&id, verified).map_err(err)?;
+    serde_json::to_value(c).map_err(err)
+}
+
+#[napi]
+pub fn contact_delete(id: String) -> Result<bool> {
+    sync_bridge::contact_delete(&id).map_err(err)
+}
+
+#[napi]
+pub fn sync_mirror_and_share(
+    meeting_id: String,
+    title: String,
+    language: String,
+    started_at: f64,
+    ended_at: Option<f64>,
+    segments_json: String,
+    share_with_ids: Vec<String>,
+) -> Result<u32> {
+    let segs: Vec<sync_bridge::MirrorSegmentInput> =
+        serde_json::from_str(&segments_json).map_err(err)?;
+    let n = sync_bridge::mirror_and_share_meeting(
+        &meeting_id,
+        &title,
+        &language,
+        started_at as i64,
+        ended_at.map(|v| v as i64),
+        &segs,
+        &share_with_ids,
+    )
+    .map_err(err)?;
+    Ok(n as u32)
+}
+
+#[napi]
+pub fn division_info(meeting_id: String) -> Result<serde_json::Value> {
+    let info = sync_bridge::division_info(&meeting_id).map_err(err)?;
+    serde_json::to_value(info).map_err(err)
+}
+
+#[napi]
+pub fn division_split(meeting_id: String, seq: u32) -> Result<serde_json::Value> {
+    let res = sync_bridge::division_split(&meeting_id, seq).map_err(err)?;
+    serde_json::to_value(res).map_err(err)
+}
+
+#[napi]
+pub fn division_request_split(meeting_id: String, seq: u32) -> Result<bool> {
+    sync_bridge::division_request_split(&meeting_id, seq).map_err(err)
+}
+
+#[napi]
+pub fn division_dismiss_split(meeting_id: String, seq: u32) -> Result<bool> {
+    sync_bridge::division_dismiss_split(&meeting_id, seq).map_err(err)
+}
+
+#[napi]
+pub async fn sync_tick() -> Result<serde_json::Value> {
+    let res = sync_bridge::sync_tick().await.map_err(err)?;
+    serde_json::to_value(res).map_err(err)
 }

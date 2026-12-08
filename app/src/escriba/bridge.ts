@@ -102,6 +102,73 @@ export type AudioEncMeta = {
   chunkSize: number
 }
 
+export type LicenseStatusDto = {
+  state: 'trial' | 'valid' | 'expired' | 'trial_expired'
+  daysLeft: number | null
+  name: string | null
+  plan: string | null
+  expiresAt: number | null
+  notice: string | null
+  allowsUse: boolean
+}
+
+export type ContactDto = {
+  id: string
+  displayName: string
+  relayUrl: string
+  status: 'pending' | 'active'
+  verified: boolean
+  pairedAt: number
+  safetyNumber: string
+}
+
+export type InviteDto = {
+  inviteId: string
+  label: string | null
+  createdAt: number
+  expiresAt: number
+}
+
+export type SyncStatusDto = {
+  online: boolean
+  disabled: boolean
+  pending: number
+  error: string | null
+  at: number
+}
+
+export type SyncTickResult = {
+  status: SyncStatusDto
+  events: Array<{ kind: string; [k: string]: unknown }>
+}
+
+export type DivisionSegmentDto = {
+  seq: number
+  startMs: number
+  endMs: number
+  speaker: string | null
+  text: string
+}
+
+export type DivisionInfoDto = {
+  meetingId: string
+  mine: boolean
+  participants: Array<{ id: string; name: string }>
+  thresholdMs: number
+  dismissed: number[]
+  resumes: Record<number, number>
+  pendingSplitRequest?: { seq: number; status: 'queued' | 'recording' | 'unavailable'; author: string | null } | null
+  segments: DivisionSegmentDto[]
+}
+
+export type SplitResultDto = {
+  childId: string
+  childTitle: string
+  childStartedAt: number
+  parentSegments: DivisionSegmentDto[]
+  childSegments: DivisionSegmentDto[]
+}
+
 export type EscribaNativeBridge = {
   SqlCipherDb: new (path: string, keyHex?: string | null, readOnly?: boolean) => NativeSqlCipherDb
   bridgeInfo(): BridgeInfo
@@ -123,6 +190,33 @@ export type EscribaNativeBridge = {
   audioEncMeta(encPath: string): AudioEncMeta
   decryptAudioRange(encPath: string, start: number, end: number): Buffer
   decryptAudioToFile(encPath: string, destPath: string): Promise<AudioEncMeta>
+  licenseStatus(dataDir: string, pubkeyHex?: string | null): LicenseStatusDto
+  licenseActivate(dataDir: string, key: string, pubkeyHex?: string | null): LicenseStatusDto
+  licenseRemove(dataDir: string, pubkeyHex?: string | null): LicenseStatusDto
+  syncGetSettings(): { syncEnabled: boolean; relayUrl: string }
+  syncSaveSettings(syncEnabled?: boolean | null, relayUrl?: string | null): { syncEnabled: boolean; relayUrl: string }
+  contactsList(): ContactDto[]
+  invitesList(): InviteDto[]
+  inviteCreate(label?: string | null): Promise<{ inviteId: string; code: string }>
+  inviteCode(inviteId: string): string
+  inviteCancel(inviteId: string): Promise<boolean>
+  inviteJoin(code: string): Promise<ContactDto>
+  contactVerify(id: string, verified: boolean): ContactDto
+  contactDelete(id: string): boolean
+  syncMirrorAndShare(
+    meetingId: string,
+    title: string,
+    language: string,
+    startedAt: number,
+    endedAt: number | null,
+    segmentsJson: string,
+    shareWithIds: string[],
+  ): number
+  divisionInfo(meetingId: string): DivisionInfoDto | null
+  divisionSplit(meetingId: string, seq: number): SplitResultDto
+  divisionRequestSplit(meetingId: string, seq: number): boolean
+  divisionDismissSplit(meetingId: string, seq: number): boolean
+  syncTick(): Promise<SyncTickResult>
 }
 
 const require = createRequire(import.meta.url)

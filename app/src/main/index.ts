@@ -124,6 +124,7 @@ import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaMcpEnabled, r
 import { createVaultGate } from '../escriba/vaultGate'
 import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
 import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptMeetingAudio } from '../escriba/encryptedAudio'
+import { registerEscribaIpc } from '../escriba/syncBridge'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/types'
 
@@ -1617,7 +1618,15 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('nav:current', () => route)
   ipcMain.handle('nav:take-ask', () => { const pending = pendingAsk; pendingAsk = false; return pending })
+  const escribaIpc = registerEscribaIpc({
+    store, userDataDir, meetingsDir: () => join(userDataDir(), 'meetings'), isVaultActive: () => vaultGate.isVaultActive(),
+    onMeetingsChanged: () => { win?.webContents.send('meetings:changed'); void indexer.schedule() },
+    stopActiveMeeting: (id) => { if (activeMeeting()?.id === id) stopMeeting(id, 'note') },
+    broadcast: (ch, payload) => { win?.webContents.send(ch, payload) },
+  })
+  app.on('will-quit', () => escribaIpc.stop())
   vaultGate.setLockTeardown(async () => {
+    escribaIpc.stop()
     const rec = activeMeeting()
     if (rec) stopMeeting(rec.id, 'quit')
     await settleRecording().then(() => settleTranscription())

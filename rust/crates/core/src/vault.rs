@@ -595,6 +595,93 @@ impl UnlockedVault {
         Ok(meeting)
     }
 
+    /// Crea (o recupera si ya existe) una sesión local en `vault.db` usando un UUID específico
+    /// proveniente de `yogurt.db`, manteniendo intacto el schema de `yogurt.db`.
+    pub fn ensure_local_meeting_with_id(
+        &self,
+        id: Uuid,
+        title: &str,
+        language: &str,
+        started_at: i64,
+        ended_at: Option<i64>,
+    ) -> Result<Meeting> {
+        if let Ok(existing) = self.meeting(&id) {
+            return Ok(existing);
+        }
+        let meeting = Meeting {
+            id,
+            title: clean_name(title),
+            created_at: started_at,
+            started_at: Some(started_at),
+            ended_at,
+            owner: self.identity.public().sign_pk,
+            shared_with: Vec::new(),
+            language: language.to_string(),
+            status: MeetingStatus::Ended,
+            partial_transcript: false,
+            input_gaps: Vec::new(),
+            division: Default::default(),
+            revision: 0,
+        };
+        let key = SecretKey::random()?;
+        self.store_meeting_key(&meeting.id, &key)?;
+        self.put("meeting", &meeting.id.to_string(), &meeting)?;
+        Ok(meeting)
+    }
+
+    /// Comparte una sesión existente con contactos activos nuevos, enviando la clave de sesión
+    /// envuelta por HPKE + metadatos + segmentos firmados Ed25519 ya guardados.
+    pub fn share_existing_meeting(&self, meeting_id: &Uuid, contact_ids: &[Uuid]) -> Result<Meeting> {
+        let mut meeting = self.meeting(meeting_id)?;
+        if !self.is_mine(&meeting) {
+            return Err(Error::Forbidden("solo quien grabó puede compartir la sesión"));
+        }
+        let key = self.meeting_key(meeting_id)?;
+        let segs = self.segments(meeting_id)?;
+        let notes = self.speaker_notes(meeting_id).unwrap_or_default();
+        let call_names: Vec<(u32, String)> = notes.call_names.into_iter().collect();
+
+        let mut added = Vec::new();
+        for cid in contact_ids {
+            if meeting.shared_with.contains(cid) {
+                continue;
+            }
+            let c = self.contact(cid)?;
+            if c.status != ContactStatus::Active {
+                return Err(Error::Forbidden("el contacto todavía no confirmó la vinculación"));
+            }
+            added.push(c);
+        }
+        for c in &added {
+            meeting.shared_with.push(c.id);
+        }
+        self.put("meeting", &meeting.id.to_string(), &meeting)?;
+
+        for c in &added {
+            let mut key_copy = key.expose().to_vec();
+            let r = self.queue(
+                c,
+                Body::MeetingShare {
+                    meeting: shared_view(&meeting),
+                    meeting_key: key_copy.clone(),
+                },
+            );
+            key_copy.zeroize();
+            r?;
+            if !segs.is_empty() {
+                self.queue(
+                    c,
+                    Body::Segments {
+                        meeting_id: *meeting_id,
+                        segments: segs.clone(),
+                        call_names: call_names.clone(),
+                    },
+                )?;
+            }
+        }
+        Ok(meeting)
+    }
+
     pub fn meetings(&self) -> Result<Vec<Meeting>> {
         let mut v: Vec<Meeting> = self.list("meeting")?;
         v.sort_by_key(|m| std::cmp::Reverse(m.created_at));

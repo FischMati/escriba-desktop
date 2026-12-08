@@ -44,8 +44,20 @@ test('Vault Gate bloquea arranque antes de abrir SQLCipher, cifra yogurt.db y pe
     const header = readFileSync(dbPath).subarray(0, 16).toString('latin1')
     expect(header).not.toBe('SQLite format 3\0')
 
-    // Bloquear vuelve a la compuerta de bóveda.
-    await page.evaluate(() => window.escriba.vault.lock())
+    // Barra flotante Escriba: Contactos E2EE y modal de Plantillas/Licencia/Bóveda.
+    await expect(page.getByTestId('escriba-toolbar')).toBeVisible()
+    await page.getByTestId('escriba-toolbar').getByRole('button', { name: 'Contactos' }).click()
+    await expect(page.getByTestId('escriba-contacts-modal')).toBeVisible()
+    await page.getByTestId('escriba-contacts-modal').getByRole('button', { name: 'Cerrar' }).click()
+
+    await page.getByTestId('escriba-toolbar').getByRole('button', { name: 'Escriba' }).click()
+    await expect(page.getByTestId('escriba-settings-modal')).toBeVisible()
+    await page.getByTestId('escriba-settings-modal').getByText('Nota clínica / sesión').click()
+    await expect(page.getByTestId('escriba-settings-modal').getByText('Plantilla de resumen actualizada.')).toBeVisible()
+    await page.getByTestId('escriba-settings-modal').getByRole('button', { name: 'Cerrar' }).click()
+
+    // Bloquear mediante botón en barra vuelve a la compuerta de bóveda.
+    await page.getByTestId('escriba-lock-btn').click()
     await expect(page.getByTestId('escriba-vault-gate')).toBeVisible()
   } finally {
     await app.close()

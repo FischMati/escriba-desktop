@@ -57,6 +57,14 @@ export type EscribaTemplate = {
   description: string
 }
 
+export type EscribaDivisionSegment = {
+  seq: number
+  startMs: number
+  endMs: number
+  speaker: string | null
+  text: string
+}
+
 export type EscribaDivisionInfo = {
   meetingId: string
   mine: boolean
@@ -65,6 +73,7 @@ export type EscribaDivisionInfo = {
   dismissed: number[]
   resumes: Record<number, number>
   pendingSplitRequest?: { seq: number; status: 'queued' | 'recording' | 'unavailable'; author: string | null } | null
+  segments: EscribaDivisionSegment[]
 }
 
 export type EscribaApi = {
