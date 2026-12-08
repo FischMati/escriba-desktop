@@ -35,9 +35,14 @@ function buildEnv() {
   }
   const siblingCmake = resolve(repoRoot, '../escriba/.toolchain/py/lib/python3.15/site-packages/cmake/data/bin')
   if (existsSync(join(siblingCmake, exe('cmake')))) extra.push(siblingCmake)
+  // Quitar `node_modules/.bin` del PATH al compilar Rust/CMake: en Windows el paquete npm `rc`
+  // ensombrece `rc.exe` (Windows SDK Resource Compiler) y rompe la detección de compilador de CMake.
+  const cleanPath = (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter((entry) => entry && !/[\\/]node_modules[\\/]\.bin$/i.test(entry))
   return {
     ...process.env,
-    PATH: [...extra, process.env.PATH ?? ''].filter(Boolean).join(delimiter),
+    PATH: [...extra, ...cleanPath].filter(Boolean).join(delimiter),
   }
 }
 

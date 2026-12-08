@@ -81,8 +81,11 @@ jobs:
           Add-Content $env:GITHUB_ENV "PERL=C:\Strawberry\perl\bin\perl.exe"
           Add-Content $env:GITHUB_ENV "CC=cl.exe"
           Add-Content $env:GITHUB_ENV "CXX=cl.exe"
+          $rc = (Get-Command rc.exe).Source
+          Add-Content $env:GITHUB_ENV "RC=$rc"
           ninja --version
           cmake --version
+          Write-Host "Using RC=$rc"
       - name: Instalar Vulkan SDK (aceleración GPU para Qwen3-ASR 1.7B)
         uses: jakoch/install-vulkan-sdk-action@v1.8.0
         with:
@@ -107,7 +110,9 @@ jobs:
           ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}
           ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
           CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/ci/ggml-portable.cmake
-        run: pnpm --filter @yogurt/app build
+        run: |
+          node app/scripts/escriba-native.mjs
+          pnpm --filter @yogurt/app exec electron-vite build
       - name: Incluir vulkan-1.dll y runtime Visual C++ junto a escriba-llm-worker.exe
         shell: pwsh
         run: |
