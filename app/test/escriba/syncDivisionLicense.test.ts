@@ -320,4 +320,101 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       store.close()
     }
   })
+
+  it('reconcileVaultIntoStore jamás borra segmentos ni ecos ocultos de una sesión propia salvo ante meetingUpdated explícito', async () => {
+    const dir = tempDir('escriba-own-race-')
+    const store = openStore(join(dir, 'yogurt.db'))
+    try {
+      const own = store.createMeeting({
+        title: 'Mi sesión propia compartida',
+        startedAt: 1700000000000,
+        endedAt: 1700003600000,
+        eventId: null,
+        app: 'Google Meet',
+        attendees: [],
+        state: 'done',
+      })
+      // yogurt.db tiene 1 segmento de eco oculto + 3 segmentos visibles (1 recién agregado tras reanudar).
+      store.addSegments([
+        { meetingId: own.id, track: 'me', startMs: 0, endMs: 1000, text: 'Visible 1', speaker: 'me' },
+        { meetingId: own.id, track: 'me', startMs: 1100, endMs: 1500, text: 'Eco oculto', speaker: 'me', hidden: true },
+        { meetingId: own.id, track: 'them', startMs: 2000, endMs: 4000, text: 'Visible 2', speaker: 'Paciente' },
+        { meetingId: own.id, track: 'me', startMs: 1_800_000, endMs: 1_803_000, text: 'Recién reanudado', speaker: 'me' },
+      ])
+
+      // vault.db todavía solo espejó los 2 primeros visibles (sin eco oculto ni segmento recién reanudado).
+      let vaultState: LegacyMeetingExport[] = [
+        {
+          id: own.id,
+          title: 'Mi sesión propia compartida',
+          startedAt: own.startedAt,
+          endedAt: own.endedAt,
+          language: 'es',
+          summary: null,
+          summaryEdited: false,
+          hasAudio: false,
+          isMine: true,
+          segments: [
+            { seq: 0, track: 'me', startMs: 0, endMs: 1000, text: 'Visible 1', speaker: 'me', hidden: false },
+            { seq: 1, track: 'them', startMs: 2000, endMs: 4000, text: 'Visible 2', speaker: 'Paciente', hidden: false },
+          ],
+        },
+      ]
+      const fakeBridge = {
+        vaultExportLegacySessions: () => vaultState,
+        vaultExportLegacyAudioEnc: async () => false,
+      }
+
+      // 1) Evento de otro contacto (otra reunión) NO debe tocar nuestra sesión propia.
+      const otherId = 'cccccccc-3333-4333-8333-333333333333'
+      expect(
+        await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, {
+          affectedIds: new Set([otherId]),
+          ownSplitIds: new Set(),
+        }),
+      ).toBe(false)
+      expect(store.segments(own.id, { hidden: true })).toHaveLength(4)
+
+      // 2) Incluso sin filtro de affectedIds o con otro evento sobre la sesión (sin ownSplitIds), NO borra nada.
+      expect(
+        await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, {
+          affectedIds: new Set([own.id]),
+          ownSplitIds: new Set(),
+        }),
+      ).toBe(false)
+      expect(store.segments(own.id).map((s) => s.text)).toEqual(['Visible 1', 'Visible 2', 'Recién reanudado'])
+      expect(store.segments(own.id, { hidden: true })).toHaveLength(4)
+
+      // 3) Cuando sí se aplicó una solicitud de división (ownSplitIds incluye own.id) y vault.db tiene los 2 visibles
+      // del tramo padre + una sesión hija nueva, recorta SOLO el segmento posterior y conserva el eco oculto previo.
+      const childId = 'dddddddd-4444-4444-8444-444444444444'
+      vaultState = [
+        vaultState[0],
+        {
+          id: childId,
+          title: 'Mi sesión propia compartida (parte 2)',
+          startedAt: own.startedAt + 1_800_000,
+          endedAt: own.endedAt,
+          language: 'es',
+          summary: null,
+          summaryEdited: false,
+          hasAudio: false,
+          isMine: true,
+          segments: [{ seq: 0, track: 'me', startMs: 0, endMs: 3000, text: 'Recién reanudado', speaker: 'me', hidden: false }],
+        },
+      ]
+      expect(
+        await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge, {
+          affectedIds: new Set([own.id]),
+          ownSplitIds: new Set([own.id]),
+        }),
+      ).toBe(true)
+      expect(store.segments(own.id).map((s) => s.text)).toEqual(['Visible 1', 'Visible 2'])
+      // El eco oculto del tramo padre sobrevivió intacto para poder restaurarlo si hace falta.
+      expect(store.segments(own.id, { hidden: true }).some((s) => s.hidden && s.text === 'Eco oculto')).toBe(true)
+      expect(store.segments(childId).map((s) => s.text)).toEqual(['Recién reanudado'])
+    } finally {
+      store.close()
+    }
+  })
 })

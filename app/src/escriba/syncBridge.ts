@@ -23,17 +23,28 @@ const DEFAULT_SYNC_STATUS: SyncStatusDto = {
   at: 0,
 }
 
+export type ReconcileOptions = {
+  /** IDs de reuniones con eventos entrantes en este `syncTick` (evita tocar sesiones no afectadas). */
+  affectedIds?: ReadonlySet<string>
+  /** IDs de reuniones con evento explícito `meetingUpdated` (único caso que puede recortar una sesión propia). */
+  ownSplitIds?: ReadonlySet<string>
+}
+
 /**
  * Reconcilia `vault.db` hacia `yogurt.db` cifrado sin alterar su schema ni pisar notas editadas:
  * 1) Importa sesiones compartidas nuevas o hijas creadas por una división remota.
- * 2) En sesiones existentes (que no están grabando), propaga título, segmentos nuevos Y recortes
- *    producidos por divisiones remotas (sin duplicar segmentos recortados en el padre).
- * 3) Actualiza el resumen compartido si cambió y la copia local no fue editada manualmente.
+ * 2) Para sesiones propias (`isMine === true`): nunca pisa segmentos locales ni ecos ocultos
+ *    ante eventos ajenos o reanudaciones en curso; solo recorta segmentos posteriores al corte
+ *    cuando `syncTick` emitió un `meetingUpdated` explícito para esa sesión y el conteo visible
+ *    en `vault.db` efectivamente se redujo.
+ * 3) Para sesiones remotas (`!isMine`): propaga título, segmentos nuevos, recortes por división
+ *    remota y resúmenes compartidos (respetando ediciones locales).
  */
 export async function reconcileVaultIntoStore(
   store: Store,
   meetingsDir: string,
   bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'> = loadEscribaBridge(),
+  opts?: ReconcileOptions,
 ): Promise<boolean> {
   const imported = await importLegacySessionsIntoStore(store, meetingsDir, bridge)
   let updated = imported.importedMeetings > 0 || imported.importedAudio > 0
@@ -41,8 +52,30 @@ export async function reconcileVaultIntoStore(
   for (const m of bridge.vaultExportLegacySessions()) {
     const existing = store.meeting(m.id)
     if (!existing || existing.state === 'recording') continue
+    if (opts?.affectedIds && !opts.affectedIds.has(m.id)) continue
 
-    if (!m.isMine && m.title && m.title !== existing.title) {
+    if (m.isMine) {
+      // Para sesiones propias, yogurt.db es la fuente local (incluye ecos `hidden: true` y
+      // segmentos recién grabados/reanudados aún pendientes de espejar). Solo aplicamos un
+      // recorte si `syncTick` notificó explícitamente `meetingUpdated` para este ID.
+      if (!opts?.ownSplitIds?.has(m.id)) continue
+      const vaultVisible = m.segments.filter((s) => !s.hidden)
+      const localVisible = store.segments(m.id)
+      if (vaultVisible.length >= localVisible.length) continue
+
+      const allLocal = store.segments(m.id, { hidden: true })
+      const lastKeptVisible = vaultVisible.length > 0 ? localVisible[vaultVisible.length - 1] : undefined
+      const idsToDelete = lastKeptVisible
+        ? allLocal.filter((s) => s.id > lastKeptVisible.id).map((s) => s.id)
+        : allLocal.map((s) => s.id)
+      if (idsToDelete.length > 0) {
+        store.deleteSegments(idsToDelete)
+        updated = true
+      }
+      continue
+    }
+
+    if (m.title && m.title !== existing.title) {
       store.updateMeeting(m.id, { title: m.title })
       updated = true
     }
@@ -76,9 +109,9 @@ export async function reconcileVaultIntoStore(
         }))
         store.addSegments(added)
         updated = true
-      } else if (!m.isMine || m.segments.length < currentSegs.length) {
-        // División remota (o solicitud de división aplicada sobre el padre) o actualización de
-        // segmentos en una sesión recibida: reconciliar de forma exacta sin tocar las notas locales.
+      } else {
+        // División remota o actualización de segmentos en una sesión recibida:
+        // reconciliar de forma exacta sin tocar las notas locales.
         if (currentSegs.length > 0) {
           store.deleteSegments(currentSegs.map((s) => s.id))
         }
@@ -101,8 +134,7 @@ export async function reconcileVaultIntoStore(
 
     if (m.summary && m.summary.trim()) {
       const localNotes = store.notes(m.id)
-      const canApplySummary =
-        !localNotes.enhanced || (!localNotes.edited && !m.isMine && localNotes.enhanced !== m.summary)
+      const canApplySummary = !localNotes.enhanced || (!localNotes.edited && localNotes.enhanced !== m.summary)
       if (canApplySummary && localNotes.enhanced !== m.summary) {
         store.setNotes(m.id, { enhanced: m.summary, edited: false })
         updated = true
@@ -156,9 +188,17 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
     )
   }
 
-  const projectIncomingVaultUpdates = async (): Promise<void> => {
+  const projectIncomingVaultUpdates = async (events: Array<{ kind: string; [k: string]: unknown }>): Promise<void> => {
     if (!deps.isVaultActive()) return
-    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge())
+    const affectedIds = new Set<string>()
+    const ownSplitIds = new Set<string>()
+    for (const ev of events) {
+      if (typeof ev.meetingId === 'string') {
+        affectedIds.add(ev.meetingId)
+        if (ev.kind === 'meetingUpdated') ownSplitIds.add(ev.meetingId)
+      }
+    }
+    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge(), { affectedIds, ownSplitIds })
     if (updated) deps.onMeetingsChanged()
   }
 
@@ -171,7 +211,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
       lastSyncStatus = res.status
       deps.broadcast('escriba:sync:status', res.status)
       if (res.events.length > 0) {
-        await projectIncomingVaultUpdates()
+        await projectIncomingVaultUpdates(res.events)
         deps.broadcast('escriba:sync:changed', res.events)
       }
       return res.status
