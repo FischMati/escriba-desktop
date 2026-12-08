@@ -12,19 +12,23 @@ permissions:
 jobs:
   build-mac:
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build native helpers, escriba-bridge, escriba-llm-worker, and Electron bundle
         env:
-          ESCRIBA_LICENSE_PUBKEY: ${{ secrets.ESCRIBA_LICENSE_PUBKEY }}
+          ESCRIBA_LICENSE_PUBKEY: ${{ secrets.ESCRIBA_LICENSE_PUBKEY || vars.ESCRIBA_LICENSE_PUBKEY }}
         run: pnpm --filter @yogurt/app build
       - name: Package macOS arm64 DMG & ZIP
         working-directory: app
@@ -50,20 +54,64 @@ jobs:
 
   build-win:
     runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      # Ninja en vez de MSBuild para evitar límite de 260 caracteres en shaders de Vulkan.
+      CMAKE_GENERATOR: Ninja
+      VULKAN_VERSION: 1.4.363.1
     steps:
       - uses: actions/checkout@v4
+      - name: Entorno MSVC (cl.exe en PATH para Ninja y OpenSSL)
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Instalar Ninja, Strawberry Perl, NASM y LLVM/Clang (SQLCipher + OpenSSL + llama.cpp)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y }
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) { choco install nasm --no-progress -y }
+          if (-not (Test-Path "C:\Strawberry\perl\bin\perl.exe")) { choco install strawberryperl --no-progress -y }
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) { choco install llvm --no-progress -y }
+          Add-Content $env:GITHUB_PATH "C:\Strawberry\perl\bin"
+          Add-Content $env:GITHUB_PATH "C:\Strawberry\c\bin"
+          Add-Content $env:GITHUB_PATH "C:\Program Files\NASM"
+          Add-Content $env:GITHUB_PATH "C:\Program Files\LLVM\bin"
+          Add-Content $env:GITHUB_ENV "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+          Add-Content $env:GITHUB_ENV "PERL=C:\Strawberry\perl\bin\perl.exe"
+          ninja --version
+          cmake --version
+      - name: Instalar Vulkan SDK (aceleración GPU para Qwen3-ASR 1.7B)
+        uses: jakoch/install-vulkan-sdk-action@v1.8.0
+        with:
+          vulkan_version: ${{ env.VULKAN_VERSION }}
+          install_runtime: true
+          cache: true
+          stripdown: true
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: win-vulkan-${{ env.VULKAN_VERSION }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build native helpers, escriba-bridge, escriba-llm-worker, and Electron bundle
+      - name: Build native helpers, escriba-bridge (SQLCipher), escriba-llm-worker (Vulkan), and Electron bundle
         env:
-          ESCRIBA_LICENSE_PUBKEY: ${{ secrets.ESCRIBA_LICENSE_PUBKEY }}
+          ESCRIBA_LICENSE_PUBKEY: ${{ secrets.ESCRIBA_LICENSE_PUBKEY || vars.ESCRIBA_LICENSE_PUBKEY }}
+          CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/ci/ggml-portable.cmake
         run: pnpm --filter @yogurt/app build
+      - name: Incluir vulkan-1.dll y runtime Visual C++ junto a escriba-llm-worker.exe
+        shell: pwsh
+        run: |
+          $bin = "app/resources/bin"
+          $loader = @("$env:SystemRoot\System32\vulkan-1.dll", "$env:VULKAN_SDK\Bin\vulkan-1.dll") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($loader) { Copy-Item $loader "$bin\vulkan-1.dll" } else { throw "No se encontró vulkan-1.dll" }
+          $redist = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Microsoft\.VC\d+\.(CRT|OpenMP)$' }
+          if (-not $redist) { throw "No se encontró el runtime de Visual C++ en VCToolsRedistDir" }
+          foreach ($d in $redist) { Copy-Item "$($d.FullName)\*.dll" $bin }
+          Get-ChildItem $bin | Select-Object Name, Length
       - name: Package Windows x64 NSIS installer
         working-directory: app
         run: pnpm exec electron-builder --win nsis --x64 --publish never

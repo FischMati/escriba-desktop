@@ -3,8 +3,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadEscribaBridge } from '../../src/escriba/bridge'
+import { loadEscribaBridge, type LegacyMeetingExport } from '../../src/escriba/bridge'
 import { openVaultDatabase } from '../../src/escriba/encryptedDb'
+import { reconcileVaultIntoStore } from '../../src/escriba/syncBridge'
 import {
   getSelectedTemplateId,
   initTemplateStore,
@@ -230,6 +231,91 @@ describe('Fase 3: Licencias Ed25519, plantillas KV-safe, sync y división de ses
       expect(store.segments(m.id).map((s) => s.text)).toEqual(['Primera parte inicio', 'Primera parte cierre'])
       expect(store.meeting(split.childId)?.source).toBe('escriba-split')
       expect(store.segments(split.childId).map((s) => s.text)).toEqual(['Segunda sesión inicio', 'Segunda sesión cierre'])
+
+      // Sesiones privadas no compartidas devuelven false en syncUpdateSharedMeeting (no encolan nada).
+      const priv = store.createMeeting({ title: 'Privada', startedAt, endedAt: startedAt + 5000, eventId: null, app: null, attendees: [], state: 'done' })
+      expect(bridge.syncUpdateSharedMeeting(priv.id, 'Privada', '[]', null, false)).toBe(false)
+    } finally {
+      store.close()
+    }
+  })
+
+  it('reconcileVaultIntoStore proyecta divisiones remotas (acorta padre sin duplicar) y actualizaciones de resumen/título respetando ediciones locales', async () => {
+    const dir = tempDir('escriba-reconcile-')
+    const store = openStore(join(dir, 'yogurt.db'))
+    try {
+      const parentId = 'aaaaaaaa-1111-4111-8111-111111111111'
+      const childId = 'bbbbbbbb-2222-4222-8222-222222222222'
+      let remoteVaultState: LegacyMeetingExport[] = [
+        {
+          id: parentId,
+          title: 'Sesión compartida original',
+          startedAt: 1700000000000,
+          endedAt: 1700003600000,
+          language: 'es',
+          summary: '## Resumen v1',
+          summaryEdited: false,
+          hasAudio: false,
+          isMine: false,
+          segments: [
+            { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Parte 1A', speaker: 'me', hidden: false },
+            { seq: 1, track: 'them' as const, startMs: 2500, endMs: 4500, text: 'Parte 1B', speaker: 'Dra. Paz', hidden: false },
+            { seq: 2, track: 'me' as const, startMs: 1_800_000, endMs: 1_802_000, text: 'Parte 2A', speaker: 'me', hidden: false },
+            { seq: 3, track: 'them' as const, startMs: 1_802_500, endMs: 1_805_000, text: 'Parte 2B', speaker: 'Dra. Paz', hidden: false },
+          ],
+        },
+      ]
+      const fakeBridge = {
+        vaultExportLegacySessions: () => remoteVaultState,
+        vaultExportLegacyAudioEnc: async () => false,
+      }
+
+      // 1) Llegada inicial de la sesión compartida.
+      expect(await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge)).toBe(true)
+      expect(store.segments(parentId).map((s) => s.text)).toEqual(['Parte 1A', 'Parte 1B', 'Parte 2A', 'Parte 2B'])
+      expect(store.notes(parentId).enhanced).toBe('## Resumen v1')
+      store.setNotes(parentId, { mine: 'Mis apuntes privados del padre' })
+
+      // 2) El contacto divide remotamente la sesión en seq=2, actualiza título y comparte resumen v2.
+      remoteVaultState = [
+        {
+          ...remoteVaultState[0],
+          title: 'Sesión parte 1 (renombrada)',
+          summary: '## Resumen v2 actualizado',
+          segments: remoteVaultState[0].segments.slice(0, 2),
+        },
+        {
+          id: childId,
+          title: 'Sesión parte 2',
+          startedAt: 1700001800000,
+          endedAt: 1700003600000,
+          language: 'es',
+          summary: null,
+          summaryEdited: false,
+          hasAudio: false,
+          isMine: false,
+          segments: [
+            { seq: 0, track: 'me' as const, startMs: 0, endMs: 2000, text: 'Parte 2A', speaker: 'me', hidden: false },
+            { seq: 1, track: 'them' as const, startMs: 2500, endMs: 5000, text: 'Parte 2B', speaker: 'Dra. Paz', hidden: false },
+          ],
+        },
+      ]
+
+      expect(await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge)).toBe(true)
+      // El padre quedó acortado SIN segmentos duplicados, conservó apuntes privados y tomó título + resumen v2.
+      expect(store.meeting(parentId)?.title).toBe('Sesión parte 1 (renombrada)')
+      expect(store.segments(parentId).map((s) => s.text)).toEqual(['Parte 1A', 'Parte 1B'])
+      expect(store.notes(parentId).mine).toBe('Mis apuntes privados del padre')
+      expect(store.notes(parentId).enhanced).toBe('## Resumen v2 actualizado')
+      // La sesión hija se creó correctamente con los segmentos recortados.
+      expect(store.meeting(childId)?.title).toBe('Sesión parte 2')
+      expect(store.segments(childId).map((s) => s.text)).toEqual(['Parte 2A', 'Parte 2B'])
+
+      // 3) Si el receptor edita manualmente su copia del resumen, nuevas versiones remotas NO pisan su edición.
+      store.setNotes(parentId, { enhanced: '## Mi edición manual local', edited: true })
+      remoteVaultState[0] = { ...remoteVaultState[0], summary: '## Resumen v3 remoto' }
+      await reconcileVaultIntoStore(store, join(dir, 'meetings'), fakeBridge)
+      expect(store.notes(parentId).enhanced).toBe('## Mi edición manual local')
     } finally {
       store.close()
     }

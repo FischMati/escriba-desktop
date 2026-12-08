@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { AUDIO_SCHEME, createAudioHandler, parseRange, playbackFile, trackFile, type AudioExt } from '../main/audio'
@@ -22,13 +22,19 @@ export function isEncryptedAudioPath(path: string | null | undefined): path is s
   return !!path && path.endsWith(ENCRYPTED_SUFFIX)
 }
 
+/** Incluye siempre `wav` (p. ej. audios importados `them.wav` o migrados de bóveda legacy) junto a las extensiones nativas. */
+function allAudioExts(exts: readonly AudioExt[]): AudioExt[] {
+  return exts.includes('wav') ? [...exts] : [...exts, 'wav']
+}
+
 /** Busca primero `<track>.<ext>.enc` cifrado; cae a `<track>.<ext>` en plano (p. ej. fake mode o antes de cifrar). */
 export function encryptedTrackFile(dir: string, track: string, exts: readonly AudioExt[]): string | null {
-  for (const ext of exts) {
+  const full = allAudioExts(exts)
+  for (const ext of full) {
     const enc = join(dir, `${track}.${ext}${ENCRYPTED_SUFFIX}`)
     if (existsSync(enc)) return enc
   }
-  return trackFile(dir, track, exts)
+  return trackFile(dir, track, full)
 }
 
 /** Pista para reproducción: prioriza `me-clean.wav.enc` (mic sin eco), luego `me-clean.wav`, luego pista principal cifrada. */
@@ -43,7 +49,7 @@ export function encryptedPlaybackFile(dir: string, track: string, exts: readonly
 }
 
 /**
- * Cifra en reposo todas las pistas planas de una reunión (`me.*`, `them.*`, `me-clean.wav`)
+ * Cifra en reposo todas las pistas planas de una reunión (`me.*`, `them.*`, `me-clean.wav`, incluyendo `.wav` importados)
  * a archivos `.enc` por bloques AEAD de 64 KB y elimina los archivos planos.
  */
 export async function encryptMeetingAudio(
@@ -53,9 +59,10 @@ export async function encryptMeetingAudio(
 ): Promise<number> {
   if (!existsSync(dir)) return 0
   let count = 0
+  const full = allAudioExts(exts)
   const candidates: Array<{ plain: string; ext: string }> = []
   for (const track of TRACKS) {
-    for (const ext of exts) {
+    for (const ext of full) {
       const plain = join(dir, `${track}.${ext}`)
       if (existsSync(plain)) candidates.push({ plain, ext })
     }
@@ -69,6 +76,26 @@ export async function encryptMeetingAudio(
     count++
   }
   return count
+}
+
+/**
+ * Barrido defensivo al arranque (tras `rejoinInterrupted`): cifra cualquier pista de audio plana
+ * remanente en reuniones ya finalizadas/interrumpidas (p. ej. tras un crash previo).
+ */
+export async function encryptFinishedMeetingsInDir(
+  meetingsDir: string,
+  canEncrypt: (meetingId: string) => boolean,
+  exts: readonly AudioExt[],
+  bridge: Pick<EscribaNativeBridge, 'encryptAudioFile'> = loadEscribaBridge(),
+): Promise<number> {
+  if (!existsSync(meetingsDir)) return 0
+  let total = 0
+  for (const entry of readdirSync(meetingsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    if (!canEncrypt(entry.name)) continue
+    total += await encryptMeetingAudio(join(meetingsDir, entry.name), exts, bridge)
+  }
+  return total
 }
 
 /**
@@ -129,8 +156,9 @@ export async function decryptMeetingAudioForAppend(
   bridge: Pick<EscribaNativeBridge, 'decryptAudioToFile'> = loadEscribaBridge(),
 ): Promise<void> {
   if (!existsSync(dir)) return
+  const full = allAudioExts(exts)
   for (const track of TRACKS) {
-    for (const ext of exts) {
+    for (const ext of full) {
       const plain = join(dir, `${track}.${ext}`)
       const enc = `${plain}${ENCRYPTED_SUFFIX}`
       if (existsSync(enc) && !existsSync(plain)) {

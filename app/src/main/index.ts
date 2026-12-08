@@ -123,7 +123,7 @@ import { createQwen3Asr } from '../escriba/qwen3Asr'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
 import { createVaultGate } from '../escriba/vaultGate'
 import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
-import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptMeetingAudio } from '../escriba/encryptedAudio'
+import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptFinishedMeetingsInDir, encryptMeetingAudio } from '../escriba/encryptedAudio'
 import { registerEscribaIpc } from '../escriba/syncBridge'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/types'
@@ -987,20 +987,23 @@ app.whenReady().then(async () => {
     helper: audioHelperPath, tellApart: voicesProcess(join(__dirname, 'voices.js')),
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
   })
-  // Al cerrar la grabación y terminar el pipeline ASR, descargar `escriba-llm-worker` y cifrar pistas en disco.
+  let syncSharedMeetingUpdate = (_id: string, _debounceMs?: number) => {}
+  // Al cerrar la grabación (en vivo o diferida), descargar `escriba-llm-worker`, cifrar pistas en disco y sincronizar sesiones compartidas.
   onMeetingStopSaved((m) => {
-    if (m.transcriptionDeferred) return
-    void recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(async () => {
-      await qwen3Asr.unloadIfIdle(transcribing)
-      if (vaultGate.isVaultActive()) {
-        await recordingSettled(m.id)
-        await encryptMeetingAudio(meetingDir(m.id), audioKinds)
-      }
+    const settle = m.transcriptionDeferred
+      ? recordingSettled(m.id)
+      : recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(async () => {
+          await qwen3Asr.unloadIfIdle(transcribing)
+          await recordingSettled(m.id)
+        })
+    void settle.then(async () => {
+      if (vaultGate.isVaultActive()) await encryptMeetingAudio(meetingDir(m.id), audioKinds)
+      if (!m.transcriptionDeferred) syncSharedMeetingUpdate(m.id)
     }).catch((e) => console.error('qwen3Asr/audio-encrypt after meeting failed', e))
   })
   const notes = hookNotes({
     voiced: (id) => voices.forSummary(id),
-    summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true) },
+    summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true); syncSharedMeetingUpdate(id) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: platform !== 'darwin',
     summaryLanguage: () => summaryLanguageSetting(loadSettings(settingsFile)),
@@ -1037,13 +1040,22 @@ app.whenReady().then(async () => {
     },
     // a recording transcribed from its saved audio (an upload, a meeting transcribed after the call or by hand) is
     // finished too: its voices are told apart then, and its summary waits for them as after a meeting (notes/index.ts)
-    transcribed: () => { void qwen3Asr.unloadIfIdle(transcribing) },
+    transcribed: (id) => {
+      void qwen3Asr.unloadIfIdle(transcribing)
+      if (vaultGate.isVaultActive()) void encryptMeetingAudio(meetingDir(id), audioKinds).catch((e) => console.error('post-transcribe audio encrypt failed', id, e))
+      syncSharedMeetingUpdate(id)
+    },
     summarize: id => { void voices.forSummary(id).then(() => notes.writeAgain(id)); conversations.refresh() },
   })
   const uploads = hookAudioUploads({
     root: join(userDataDir(), 'meetings'), store, window: () => win, exiting: () => allowQuit,
     recording: () => !!activeMeeting() || !!resumingId || finishing,
-    prepared: id => {void savedTranscriptions.start(id)}, changed: () => win?.webContents.send('meetings:changed'),
+    prepared: id => {
+      void (vaultGate.isVaultActive() ? encryptMeetingAudio(meetingDir(id), audioKinds) : Promise.resolve(0))
+        .catch((e) => console.error('audio upload encrypt failed', id, e))
+        .finally(() => { void savedTranscriptions.start(id) })
+    },
+    changed: () => win?.webContents.send('meetings:changed'),
   })
   // meetings the small whisper read while the bigger one downloaded (a language Parakeet doesn't cover on a new install)
   rereads = createRereads({
@@ -1052,7 +1064,7 @@ app.whenReady().then(async () => {
     meeting: (id) => {
       const m = store.meeting(id)
       if (!m || m.trashedAt != null) return null
-      return { busy: m.state === 'recording' || transcriptOpen(id) || savedTranscriptions.owns(id) || !!m.transcriptionPending, audio: (['me', 'them'] as const).some((t) => !!trackFile(meetingDir(id), t, audioKinds)) }
+      return { busy: m.state === 'recording' || transcriptOpen(id) || savedTranscriptions.owns(id) || !!m.transcriptionPending, audio: (['me', 'them'] as const).some((t) => !!encryptedTrackFile(meetingDir(id), t, audioKinds)) }
     },
     start: (id) => savedTranscriptions.start(id, true),
   })
@@ -1085,7 +1097,7 @@ app.whenReady().then(async () => {
     if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || finishing || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
-    let started = false, timer: NodeJS.Timeout | undefined
+    let started = false, decryptedForResume = false, timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
         Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled]),
@@ -1094,7 +1106,10 @@ app.whenReady().then(async () => {
       clearTimeout(timer)
       await rejoined
       if (finishing || !store.meeting(id)) return { error: 'failed' }
-      if (vaultGate.isVaultActive()) await decryptMeetingAudioForAppend(join(userDataDir(), 'meetings', id), audioKinds)
+      if (vaultGate.isVaultActive()) {
+        await decryptMeetingAudioForAppend(join(userDataDir(), 'meetings', id), audioKinds)
+        decryptedForResume = true
+      }
       const append = await prepareAppend(join(userDataDir(), 'meetings', id))
       // Deleted audio must not restart a retained transcript at zero.
       if (!append.startMs) append.startMs = store.segments(id, { hidden: true }).reduce((end, s) => Math.max(end, s.endMs), Math.max(append.startMs, store.meeting(id)?.durationMs ?? 0))
@@ -1108,7 +1123,12 @@ app.whenReady().then(async () => {
       console.error('resume recording failed; previous note and recording retained', id, e)
       return { error: 'failed' }
     } finally {
-      clearTimeout(timer); resumingId = null; analysis.release(!started)
+      clearTimeout(timer)
+      if (decryptedForResume && !started && vaultGate.isVaultActive()) {
+        await encryptMeetingAudio(join(userDataDir(), 'meetings', id), audioKinds)
+          .catch((e) => console.error('re-encrypt after failed resume failed', id, e))
+      }
+      resumingId = null; analysis.release(!started)
     }
   })
   const waitsForMeeting = () => smallMac && !!activeMeeting()
@@ -1270,7 +1290,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('notes:get', (_e, id: unknown) => (isId(id) ? notes.view(id) : undefined))
   const saveEdit = (id: unknown, side: unknown, md: unknown, revision: unknown): NoteSaveResult => {
     if (!isId(id) || typeof md !== 'string' || !Number.isSafeInteger(revision) || Number(revision) < 1 || (side !== 'mine' && side !== 'enhanced')) return { revision: Number(revision) || 0, status: 'failed', retained: false }
-    return side === 'mine' ? notes.setMine(id, md, Number(revision)) : notes.setEnhanced(id, md, Number(revision))
+    const res = side === 'mine' ? notes.setMine(id, md, Number(revision)) : notes.setEnhanced(id, md, Number(revision))
+    if (side === 'enhanced' && res.status === 'saved') syncSharedMeetingUpdate(id, 2000)
+    return res
   }
   ipcMain.handle('notes:set-mine', (_e, id: unknown, md: unknown, revision: unknown) => saveEdit(id, 'mine', md, revision))
   ipcMain.handle('notes:set-enhanced', (_e, id: unknown, md: unknown, revision: unknown) => saveEdit(id, 'enhanced', md, revision))
@@ -1289,11 +1311,20 @@ app.whenReady().then(async () => {
   }
   ipcMain.handle('notes:write-again', (_e, id: unknown, note: unknown) => { writeAgain(id, note) })
   app.on('will-quit', () => engine.dispose())
-  // an earlier quit or crash may have left parts unjoined: try again now
+  // an earlier quit or crash may have left parts unjoined: try again now, and re-encrypt any leftover plaintext audio
   const rejoined = rejoinInterrupted(join(userDataDir(), 'meetings'), async dir => {
     const id = basename(dir), meeting = store.meeting(id)
     if (!meeting || meeting.trashedAt != null || activeMeeting() || resumingId) return
     await joinParts(dir)
+    if (vaultGate.isVaultActive()) await encryptMeetingAudio(dir, audioKinds)
+  }).finally(() => {
+    if (vaultGate.isVaultActive()) {
+      void encryptFinishedMeetingsInDir(
+        join(userDataDir(), 'meetings'),
+        (id) => id !== resumingId && activeMeeting()?.id !== id && store.meeting(id)?.state !== 'recording',
+        audioKinds,
+      ).catch((e) => console.error('startup plaintext audio sweep failed', e))
+    }
   })
   // meetings whose notes a quit or crash cut short: caught up once the models are ready, one at a time
   let caughtUp = false
@@ -1403,7 +1434,12 @@ app.whenReady().then(async () => {
     return m && { ...m, ...(recordingPaused(m.id) ? { paused: true } : {}) }
   })
   // the person's own title for a note
-  ipcMain.handle('meetings:rename', (_e, id: unknown, title: unknown) => { if (isId(id) && typeof title === 'string') renameMeeting(id, title) })
+  ipcMain.handle('meetings:rename', (_e, id: unknown, title: unknown) => {
+    if (isId(id) && typeof title === 'string') {
+      renameMeeting(id, title)
+      syncSharedMeetingUpdate(id)
+    }
+  })
   // who was there, by hand, or from a calendar event picked for the note: unedited notes are written again with them
   ipcMain.handle('meetings:rename-attendee', (_e, id: unknown, index: unknown, name: unknown, expected: unknown, email: unknown) => {
     if (email !== undefined && email !== null && typeof email !== 'string') return false
@@ -1624,6 +1660,7 @@ app.whenReady().then(async () => {
     stopActiveMeeting: (id) => { if (activeMeeting()?.id === id) stopMeeting(id, 'note') },
     broadcast: (ch, payload) => { win?.webContents.send(ch, payload) },
   })
+  syncSharedMeetingUpdate = escribaIpc.syncMeetingUpdate
   app.on('will-quit', () => escribaIpc.stop())
   vaultGate.setLockTeardown(async () => {
     escribaIpc.stop()

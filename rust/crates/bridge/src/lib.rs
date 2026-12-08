@@ -434,6 +434,8 @@ pub fn sync_mirror_and_share(
     ended_at: Option<f64>,
     segments_json: String,
     share_with_ids: Vec<String>,
+    summary: Option<String>,
+    summary_edited: Option<bool>,
 ) -> Result<u32> {
     let segs: Vec<sync_bridge::MirrorSegmentInput> =
         serde_json::from_str(&segments_json).map_err(err)?;
@@ -445,9 +447,31 @@ pub fn sync_mirror_and_share(
         ended_at.map(|v| v as i64),
         &segs,
         &share_with_ids,
+        summary.as_deref(),
+        summary_edited.unwrap_or(false),
     )
     .map_err(err)?;
     Ok(n as u32)
+}
+
+#[napi]
+pub fn sync_update_shared_meeting(
+    meeting_id: String,
+    title: String,
+    segments_json: String,
+    summary: Option<String>,
+    summary_edited: Option<bool>,
+) -> Result<bool> {
+    let segs: Vec<sync_bridge::MirrorSegmentInput> =
+        serde_json::from_str(&segments_json).map_err(err)?;
+    sync_bridge::sync_update_shared_meeting(
+        &meeting_id,
+        &title,
+        &segs,
+        summary.as_deref(),
+        summary_edited.unwrap_or(false),
+    )
+    .map_err(err)
 }
 
 #[napi]

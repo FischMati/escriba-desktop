@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,8 +12,10 @@ import { openVaultDatabase } from '../../src/escriba/encryptedDb'
 import {
   createEncryptedAudioHandler,
   decryptedTrackIterable,
+  decryptMeetingAudioForAppend,
   encryptedPlaybackFile,
   encryptedTrackFile,
+  encryptFinishedMeetingsInDir,
   encryptMeetingAudio,
 } from '../../src/escriba/encryptedAudio'
 import { importLegacySessionsIntoStore } from '../../src/escriba/legacyMigration'
@@ -264,5 +266,84 @@ describe('Fase 2: Bóveda SQLCipher + Audio cifrado + Retrocompatibilidad', () =
     expect(second).toEqual({ importedMeetings: 0, skippedMeetings: 1, importedAudio: 0 })
     expect(store.meeting(legacy[0].id)?.title).toBe('Título editado por el usuario')
     store.close()
+  })
+
+  it('cierra huecos de audio plano: importación them.wav en macOS, barrido tras crash y re-cifrado tras fallo de resume', async () => {
+    const bridge = loadEscribaBridge()
+    const dataDir = tempDir('escriba-p2-audio-gaps-')
+    await bridge.vaultCreate(dataDir, 'Matías', 'clave-gaps-audio-2026')
+
+    const meetingsRoot = join(dataDir, 'meetings')
+    const uploadedId = '11111111-1111-4111-8111-111111111111'
+    const crashedId = '22222222-2222-4222-8222-222222222222'
+    const recordingId = '33333333-3333-4333-8333-333333333333'
+    const uploadsTmp = join(meetingsRoot, '.uploads')
+
+    for (const d of [join(meetingsRoot, uploadedId), join(meetingsRoot, crashedId), join(meetingsRoot, recordingId), uploadsTmp]) {
+      mkdirSync(d, { recursive: true })
+    }
+
+    // 1) Audio importado siempre guarda `them.wav`, incluso en macOS donde exts=['m4a'].
+    const uploadedWav = join(meetingsRoot, uploadedId, 'them.wav')
+    writeFileSync(uploadedWav, Buffer.from('RIFF....WAVEfmt uploaded audio secret'))
+    const nUp = await encryptMeetingAudio(join(meetingsRoot, uploadedId), ['m4a'])
+    expect(nUp).toBe(1)
+    expect(existsSync(uploadedWav)).toBe(false)
+    expect(existsSync(`${uploadedWav}.enc`)).toBe(true)
+    expect(encryptedTrackFile(join(meetingsRoot, uploadedId), 'them', ['m4a'])).toBe(`${uploadedWav}.enc`)
+
+    // 2) Barrido tras crash: cifra sesiones terminadas, pero NO toca `.uploads` ni grabaciones activas.
+    const crashedM4a = join(meetingsRoot, crashedId, 'me.m4a')
+    const recordingM4a = join(meetingsRoot, recordingId, 'me.m4a')
+    const stagingWav = join(uploadsTmp, 'audio.wav')
+    writeFileSync(crashedM4a, Buffer.from('ftypM4A crashed audio secret'))
+    writeFileSync(recordingM4a, Buffer.from('ftypM4A live recording'))
+    writeFileSync(stagingWav, Buffer.from('RIFF staging'))
+
+    const swept = await encryptFinishedMeetingsInDir(meetingsRoot, (id) => id !== recordingId, ['m4a'])
+    expect(swept).toBe(1)
+    expect(existsSync(crashedM4a)).toBe(false)
+    expect(existsSync(`${crashedM4a}.enc`)).toBe(true)
+    expect(existsSync(recordingM4a)).toBe(true)
+    expect(existsSync(stagingWav)).toBe(true)
+
+    // 3) Simulación de fallo en `meetings:resume`: descifra para append y en `finally` re-cifra sin dejar plano.
+    await decryptMeetingAudioForAppend(join(meetingsRoot, crashedId), ['m4a'])
+    expect(existsSync(crashedM4a)).toBe(true)
+    expect(existsSync(`${crashedM4a}.enc`)).toBe(false)
+    // Resume falla -> bloque `finally` vuelve a cifrar.
+    await encryptMeetingAudio(join(meetingsRoot, crashedId), ['m4a'])
+    expect(existsSync(crashedM4a)).toBe(false)
+    expect(existsSync(`${crashedM4a}.enc`)).toBe(true)
+  })
+
+  it('rechaza con mensaje claro en español un backup ZIP cifrado con otra bóveda distinta', async () => {
+    const bridge = loadEscribaBridge()
+    const dirA = tempDir('escriba-vault-a-')
+    const dirB = tempDir('escriba-vault-b-')
+
+    await bridge.vaultCreate(dirA, 'Alicia', 'clave-boveda-alicia-2026')
+    const storeA = openStore(join(dirA, 'yogurt.db'), (f) => openVaultDatabase(f))
+    storeA.createMeeting({ title: 'Privada de Alicia', startedAt: 1000, endedAt: 2000, eventId: null, app: null, attendees: [], state: 'done' })
+    const zipA = join(dirA, 'alicia.zip')
+    await exportBackup({ db: storeA.db, meetingsDir: join(dirA, 'm'), out: zipA, appVersion: '0.1.0' })
+    storeA.close()
+    bridge.vaultLock()
+
+    // Abrir una segunda bóveda con Master Key distinta e intentar abrir/importar el backup de Alicia.
+    await bridge.vaultCreate(dirB, 'Bruno', 'clave-boveda-bruno-2026')
+    const storeB = openStore(join(dirB, 'yogurt.db'), (f) => openVaultDatabase(f))
+    // 1) openSibling sobre una DB cifrada con otra bóveda devuelve un mensaje claro en español.
+    expect(() =>
+      (storeB.db as unknown as { openSibling(p: string, o?: { readOnly?: boolean }): unknown }).openSibling(
+        join(dirA, 'yogurt.db'),
+        { readOnly: true },
+      ),
+    ).toThrow(/otra bóveda cifrada de Escriba/)
+    // 2) importBackup rechaza de forma segura sin corromper ni agregar datos a la bóveda de Bruno.
+    const res = await importBackup({ db: storeB.db, meetingsDir: join(dirB, 'm'), zip: zipA })
+    expect(res).toEqual({ ok: false, error: 'failed' })
+    expect(storeB.meetings({ limit: 10 })).toHaveLength(0)
+    storeB.close()
   })
 })

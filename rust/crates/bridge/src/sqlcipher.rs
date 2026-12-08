@@ -370,16 +370,26 @@ impl SqlCipherDb {
 
     /// Abre otra DB con la misma clave SQLCipher (p. ej. snapshot de backup).
     /// En modo `readOnly`, si el archivo de origen es SQLite en claro (backup legacy de Yogurt), lo abre también sin perder datos.
+    /// Si el archivo fue cifrado con la clave de otra bóveda distinta, devuelve un error claro en español.
     #[napi]
     pub fn open_sibling(&self, sibling_path: String, read_only: Option<bool>) -> Result<SqlCipherDb> {
         let ro = read_only.unwrap_or(false);
         let p = Path::new(&sibling_path);
-        let use_key = if ro && is_plaintext_sqlite(p) {
+        let plain = is_plaintext_sqlite(p);
+        let use_key = if ro && plain {
             None
         } else {
             self.key_hex.as_ref().map(|k| Zeroizing::new(k.clone()))
         };
-        SqlCipherDb::open_internal(sibling_path, use_key, ro).map_err(err)
+        SqlCipherDb::open_internal(sibling_path, use_key, ro).map_err(|e| {
+            if ro && !plain && self.key_hex.is_some() {
+                err(
+                    "Este respaldo pertenece a otra bóveda cifrada de Escriba (clave distinta). Para migrar sesiones entre bóvedas usá la sincronización E2EE o restaurá tu código de recuperación.",
+                )
+            } else {
+                err(e)
+            }
+        })
     }
 
     #[napi]

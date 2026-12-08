@@ -44,12 +44,6 @@ pub fn with_vault<T>(f: impl FnOnce(&VaultSession) -> Result<T, String>) -> Resu
     f(session)
 }
 
-pub fn with_vault_mut<T>(f: impl FnOnce(&mut VaultSession) -> Result<T, String>) -> Result<T, String> {
-    let mut guard = slot().lock().map_err(|_| "Estado de bóveda corrupto".to_string())?;
-    let session = guard.as_mut().ok_or_else(|| "La bóveda está bloqueada".to_string())?;
-    f(session)
-}
-
 fn vault_file(data_dir: &Path) -> PathBuf {
     data_dir.join("vault.db")
 }
@@ -331,6 +325,7 @@ pub struct LegacyMeetingExport {
     pub summary: Option<String>,
     pub summary_edited: bool,
     pub has_audio: bool,
+    pub is_mine: bool,
     pub segments: Vec<LegacySegmentExport>,
 }
 
@@ -381,11 +376,15 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                 });
             }
             let summaries = v.summaries(&m.id).unwrap_or_default();
-            let latest_summary = summaries.into_iter().max_by_key(|sum| sum.created_at);
+            let selected_id = v.selected_summary(&m.id).ok().flatten();
+            let latest_summary = selected_id
+                .and_then(|sid| summaries.iter().find(|x| x.id == sid).cloned())
+                .or_else(|| summaries.into_iter().max_by_key(|x| x.created_at));
             let has_audio = v
                 .meeting_audio_info(&m.id)
                 .map(|info| !info.clips.is_empty())
                 .unwrap_or(false);
+            let is_mine = v.is_mine(&m);
             out.push(LegacyMeetingExport {
                 id: m.id.to_string(),
                 title: m.title,
@@ -395,6 +394,7 @@ pub fn export_legacy_sessions() -> Result<Vec<LegacyMeetingExport>, String> {
                 summary: latest_summary.as_ref().map(|x| x.text.clone()),
                 summary_edited: latest_summary.as_ref().is_some_and(|x| x.edited),
                 has_audio,
+                is_mine,
                 segments,
             });
         }

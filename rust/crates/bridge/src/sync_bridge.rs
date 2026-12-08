@@ -317,8 +317,56 @@ pub fn contact_delete(id: &str) -> Result<bool, String> {
     })
 }
 
+fn sync_summary_into_vault(
+    vault: &escriba_core::vault::UnlockedVault,
+    uid: &Uuid,
+    summary: Option<&str>,
+    summary_edited: bool,
+    share_to_participants: bool,
+) -> Result<bool, String> {
+    let Some(raw_text) = summary else {
+        return Ok(false);
+    };
+    let text = raw_text.trim();
+    if text.is_empty() {
+        return Ok(false);
+    }
+    let summaries = vault.summaries(uid).map_err(|e| e.to_string())?;
+    let selected_id = vault.selected_summary(uid).map_err(|e| e.to_string())?;
+    let current = selected_id
+        .and_then(|sid| summaries.iter().find(|sum| sum.id == sid))
+        .or_else(|| summaries.iter().max_by_key(|sum| sum.created_at));
+
+    let same_text = current.is_some_and(|c| c.text.trim() == text);
+    let already_shared = current.is_some_and(|c| c.shared);
+    if same_text && (!share_to_participants || already_shared) {
+        return Ok(false);
+    }
+
+    let saved = if same_text {
+        current.unwrap().clone()
+    } else if summary_edited
+        && let Some(cur) = current
+        && cur.author == vault.identity().public().sign_pk
+    {
+        vault.edit_summary(&cur.id, text).map_err(|e| e.to_string())?
+    } else {
+        vault
+            .save_summary(uid, "escriba", text, "local")
+            .map_err(|e| e.to_string())?
+    };
+
+    if share_to_participants {
+        let m = vault.meeting(uid).map_err(|e| e.to_string())?;
+        if !m.shared_with.is_empty() {
+            vault.share_summary(&saved.id).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(true)
+}
+
 /// Espeja una sesión de `yogurt.db` en `vault.db` (mismo UUID, firma Ed25519 en segmentos)
-/// y opcionalmente la comparte con los contactos activos indicados.
+/// y opcionalmente la comparte con los contactos activos indicados (incluyendo resumen si existe).
 pub fn mirror_and_share_meeting(
     meeting_id: &str,
     title: &str,
@@ -327,6 +375,8 @@ pub fn mirror_and_share_meeting(
     ended_at: Option<i64>,
     segments: &[MirrorSegmentInput],
     share_with_ids: &[String],
+    summary: Option<&str>,
+    summary_edited: bool,
 ) -> Result<usize, String> {
     let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
     let contact_uuids: Vec<Uuid> = share_with_ids
@@ -340,6 +390,9 @@ pub fn mirror_and_share_meeting(
             .ensure_local_meeting_with_id(uid, title, language, started_at, ended_at)
             .map_err(|e| e.to_string())?;
         if s.vault.is_mine(&m) {
+            if !title.trim().is_empty() && m.title != title.trim() && !m.shared_with.is_empty() {
+                let _ = s.vault.rename_meeting(&uid, title);
+            }
             let existing = s.vault.segments(&uid).map_err(|e| e.to_string())?;
             if existing.len() < segments.len() {
                 let raw: Vec<RawSegment> = segments[existing.len()..]
@@ -360,9 +413,64 @@ pub fn mirror_and_share_meeting(
                     .share_existing_meeting(&uid, &contact_uuids)
                     .map_err(|e| e.to_string())?;
             }
+            let updated_m = s.vault.meeting(&uid).map_err(|e| e.to_string())?;
+            sync_summary_into_vault(
+                &s.vault,
+                &uid,
+                summary,
+                summary_edited,
+                !updated_m.shared_with.is_empty(),
+            )?;
         }
         let verified_count = s.vault.verify_transcript(&uid).map_err(|e| e.to_string())?;
         Ok(verified_count)
+    })
+}
+
+/// Si una sesión YA fue compartida con contactos en `vault.db` y pertenece a esta bóveda,
+/// propaga automáticamente cambios locales (renombrado, segmentos nuevos tras reanudar,
+/// y resúmenes generados/editados) hacia la bandeja de salida E2EE. No crea registros nuevos
+/// para sesiones privadas no compartidas.
+pub fn sync_update_shared_meeting(
+    meeting_id: &str,
+    title: &str,
+    segments: &[MirrorSegmentInput],
+    summary: Option<&str>,
+    summary_edited: bool,
+) -> Result<bool, String> {
+    let uid = Uuid::parse_str(meeting_id).map_err(|_| "ID de sesión inválido".to_string())?;
+    with_vault(|s| {
+        let Ok(m) = s.vault.meeting(&uid) else {
+            return Ok(false);
+        };
+        if !s.vault.is_mine(&m) || m.shared_with.is_empty() {
+            return Ok(false);
+        }
+        let mut changed = false;
+        if !title.trim().is_empty() && m.title != title.trim() {
+            s.vault.rename_meeting(&uid, title).map_err(|e| e.to_string())?;
+            changed = true;
+        }
+        let existing = s.vault.segments(&uid).map_err(|e| e.to_string())?;
+        if existing.len() < segments.len() {
+            let raw: Vec<RawSegment> = segments[existing.len()..]
+                .iter()
+                .map(|seg| RawSegment {
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    speaker: seg.speaker.clone(),
+                    text: seg.text.clone(),
+                })
+                .collect();
+            let saved = s.vault.append_transcript(&uid, &raw).map_err(|e| e.to_string())?;
+            if !saved.is_empty() {
+                changed = true;
+            }
+        }
+        if sync_summary_into_vault(&s.vault, &uid, summary, summary_edited, true)? {
+            changed = true;
+        }
+        Ok(changed)
     })
 }
 
@@ -649,4 +757,104 @@ pub async fn sync_tick() -> Result<SyncTickResult, String> {
         },
         events,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use escriba_core::{
+        crypto::KdfParams,
+        model::Profile,
+        vault::{Incoming, Vault},
+    };
+
+    #[test]
+    fn shared_meeting_propagates_resumed_segments_renamed_title_and_edited_summary_e2ee() {
+        let dir = std::env::temp_dir().join(format!("escriba-sync-update-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dev = [9u8; 32];
+        let (va, _) = Vault::create(
+            &dir.join("a.db"),
+            "clave-alicia-1234",
+            &dev,
+            Profile { display_name: "Alicia".into(), created_at: 1 },
+            KdfParams::INSECURE_FOR_TESTS,
+        )
+        .unwrap();
+        let (vb, _) = Vault::create(
+            &dir.join("b.db"),
+            "clave-bruno-1234",
+            &dev,
+            Profile { display_name: "Bruno".into(), created_at: 1 },
+            KdfParams::INSECURE_FOR_TESTS,
+        )
+        .unwrap();
+
+        // Emparejar Alicia <-> Bruno
+        let created = va.create_invite("https://relay.example", Some("Bruno".into())).unwrap();
+        let secrets = InviteSecrets::from_code(&created.display_code).unwrap();
+        let offer = secrets.open_offer(&created.sealed_offer).unwrap();
+        let c_alicia_en_bruno = vb.accept_offer(&secrets, &offer, "https://relay.example").unwrap();
+        assert_eq!(c_alicia_en_bruno.display_name, "Alicia");
+        for item in vb.outbox().unwrap() {
+            va.process_incoming(&item.envelope).unwrap();
+            vb.outbox_done(&item.id).unwrap();
+        }
+        for item in va.outbox().unwrap() {
+            vb.process_incoming(&item.envelope).unwrap();
+            va.outbox_done(&item.id).unwrap();
+        }
+        let bruno_id = va.contacts().unwrap()[0].id;
+
+        // 1) Alicia crea sesión por UUID, agrega 2 segmentos + resumen v1 y comparte con Bruno.
+        let mid = Uuid::new_v4();
+        va.ensure_local_meeting_with_id(mid, "Sesión 1", "es", 1_000, Some(5_000)).unwrap();
+        va.append_transcript(
+            &mid,
+            &[
+                RawSegment { start_ms: 0, end_ms: 1000, speaker: Some("me".into()), text: "Hola Bruno".into() },
+                RawSegment { start_ms: 1500, end_ms: 3000, speaker: Some("Bruno".into()), text: "Todo bien".into() },
+            ],
+        )
+        .unwrap();
+        va.share_existing_meeting(&mid, &[bruno_id]).unwrap();
+        assert!(sync_summary_into_vault(&va, &mid, Some("## Resumen v1"), false, true).unwrap());
+        // Llamar de nuevo sin cambios no duplica ni re-encola.
+        assert!(!sync_summary_into_vault(&va, &mid, Some("## Resumen v1"), false, true).unwrap());
+
+        for item in va.outbox().unwrap() {
+            vb.process_incoming(&item.envelope).unwrap();
+            va.outbox_done(&item.id).unwrap();
+        }
+        assert_eq!(vb.segments(&mid).unwrap().len(), 2);
+        assert_eq!(vb.summaries(&mid).unwrap().last().unwrap().text, "## Resumen v1");
+
+        // 2) Alicia reanuda sesión (agrega segmento 3), renombra y edita el resumen a v2.
+        va.rename_meeting(&mid, "Sesión 1 (actualizada)").unwrap();
+        va.append_transcript(
+            &mid,
+            &[RawSegment { start_ms: 4000, end_ms: 6000, speaker: Some("me".into()), text: "Seguimiento final".into() }],
+        )
+        .unwrap();
+        assert!(sync_summary_into_vault(&va, &mid, Some("## Resumen v2 editado"), true, true).unwrap());
+
+        let mut saw_update = false;
+        let mut saw_segs = false;
+        let mut saw_summary = false;
+        for item in va.outbox().unwrap() {
+            match vb.process_incoming(&item.envelope).unwrap() {
+                Incoming::MeetingUpdated { .. } => saw_update = true,
+                Incoming::Segments { count, .. } => saw_segs = count == 1,
+                Incoming::SummaryShared { .. } => saw_summary = true,
+                _ => {}
+            }
+            va.outbox_done(&item.id).unwrap();
+        }
+        assert!(saw_update && saw_segs && saw_summary);
+        assert_eq!(vb.meeting(&mid).unwrap().title, "Sesión 1 (actualizada)");
+        assert_eq!(vb.segments(&mid).unwrap().len(), 3);
+        assert_eq!(vb.summaries(&mid).unwrap().last().unwrap().text, "## Resumen v2 editado");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

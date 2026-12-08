@@ -678,6 +678,14 @@ impl UnlockedVault {
                     },
                 )?;
             }
+            if let Ok(Some(sel_id)) = self.selected_summary(meeting_id)
+                && let Ok(sum) = self.summary(&sel_id)
+                && sum.shared
+                && sum.author == self.identity.public().sign_pk
+            {
+                let outgoing = Summary { speaker_revision: None, ..sum };
+                self.queue(c, Body::SummaryShare { summary: outgoing })?;
+            }
         }
         Ok(meeting)
     }

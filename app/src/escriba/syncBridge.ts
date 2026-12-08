@@ -24,48 +24,47 @@ const DEFAULT_SYNC_STATUS: SyncStatusDto = {
 }
 
 /**
- * Registra todos los canales IPC de Fase 3/4 de Escriba (licencias, plantillas, contactos,
- * invitaciones, sync E2EE y división de sesiones) sin alterar el schema de `yogurt.db`.
+ * Reconcilia `vault.db` hacia `yogurt.db` cifrado sin alterar su schema ni pisar notas editadas:
+ * 1) Importa sesiones compartidas nuevas o hijas creadas por una división remota.
+ * 2) En sesiones existentes (que no están grabando), propaga título, segmentos nuevos Y recortes
+ *    producidos por divisiones remotas (sin duplicar segmentos recortados en el padre).
+ * 3) Actualiza el resumen compartido si cambió y la copia local no fue editada manualmente.
  */
-export function registerEscribaIpc(deps: EscribaIpcDeps): { stop: () => void; syncNow: () => Promise<SyncStatusDto> } {
-  const getBridge = deps.bridgeLoader ?? loadEscribaBridge
-  initTemplateStore(deps.userDataDir())
+export async function reconcileVaultIntoStore(
+  store: Store,
+  meetingsDir: string,
+  bridge: Pick<EscribaNativeBridge, 'vaultExportLegacySessions' | 'vaultExportLegacyAudioEnc'> = loadEscribaBridge(),
+): Promise<boolean> {
+  const imported = await importLegacySessionsIntoStore(store, meetingsDir, bridge)
+  let updated = imported.importedMeetings > 0 || imported.importedAudio > 0
 
-  let lastSyncStatus: SyncStatusDto = { ...DEFAULT_SYNC_STATUS }
-  let ticking = false
+  for (const m of bridge.vaultExportLegacySessions()) {
+    const existing = store.meeting(m.id)
+    if (!existing || existing.state === 'recording') continue
 
-  const mirrorMeetingFromStore = (meetingId: string, shareWithIds: string[] = []): void => {
-    const m = deps.store.meeting(meetingId)
-    if (!m) throw new Error('Sesión no encontrada')
-    const segs = deps.store.segments(meetingId).map((s) => ({
-      startMs: s.startMs,
-      endMs: s.endMs,
-      speaker: s.track === 'me' ? 'me' : s.speaker,
-      text: s.text,
-    }))
-    getBridge().syncMirrorAndShare(
-      m.id,
-      m.title || 'Sesión',
-      m.language || 'es',
-      m.startedAt,
-      m.endedAt,
-      JSON.stringify(segs),
-      shareWithIds,
-    )
-  }
+    if (!m.isMine && m.title && m.title !== existing.title) {
+      store.updateMeeting(m.id, { title: m.title })
+      updated = true
+    }
 
-  const projectIncomingVaultUpdates = async (): Promise<void> => {
-    if (!deps.isVaultActive()) return
-    const bridge = getBridge()
-    // 1) Importa cualquier sesión compartida nueva desde `vault.db` a `yogurt.db`.
-    const imported = await importLegacySessionsIntoStore(deps.store, deps.meetingsDir(), bridge)
-    // 2) Actualiza segmentos recibidos en sesiones compartidas ya existentes sin borrar notas locales.
-    let updated = imported.importedMeetings > 0
-    for (const m of bridge.vaultExportLegacySessions()) {
-      const existing = deps.store.meeting(m.id)
-      if (!existing) continue
-      const currentSegs = deps.store.segments(m.id, { hidden: true })
-      if (m.segments.length > currentSegs.length) {
+    const currentSegs = store.segments(m.id, { hidden: true })
+    const sameSegment = (a: (typeof currentSegs)[number], b: (typeof m.segments)[number]) =>
+      a.text === b.text &&
+      a.startMs === b.startMs &&
+      a.endMs === b.endMs &&
+      (a.speaker ?? null) === (b.speaker ?? null) &&
+      !!a.hidden === !!b.hidden
+
+    const exactMatch =
+      m.segments.length === currentSegs.length &&
+      currentSegs.every((seg, i) => sameSegment(seg, m.segments[i]))
+
+    if (!exactMatch) {
+      const prefixMatches =
+        m.segments.length > currentSegs.length &&
+        currentSegs.every((seg, i) => sameSegment(seg, m.segments[i]))
+
+      if (prefixMatches) {
         const added = m.segments.slice(currentSegs.length).map((s) => ({
           meetingId: m.id,
           track: s.track,
@@ -75,14 +74,91 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): { stop: () => void; sy
           speaker: s.speaker,
           ...(s.hidden ? { hidden: true } : {}),
         }))
-        deps.store.addSegments(added)
+        store.addSegments(added)
         updated = true
-      }
-      if (m.summary && !deps.store.notes(m.id).enhanced) {
-        deps.store.setNotes(m.id, { enhanced: m.summary, edited: m.summaryEdited })
+      } else if (!m.isMine || m.segments.length < currentSegs.length) {
+        // División remota (o solicitud de división aplicada sobre el padre) o actualización de
+        // segmentos en una sesión recibida: reconciliar de forma exacta sin tocar las notas locales.
+        if (currentSegs.length > 0) {
+          store.deleteSegments(currentSegs.map((s) => s.id))
+        }
+        if (m.segments.length > 0) {
+          store.addSegments(
+            m.segments.map((s) => ({
+              meetingId: m.id,
+              track: s.track,
+              startMs: s.startMs,
+              endMs: s.endMs,
+              text: s.text,
+              speaker: s.speaker,
+              ...(s.hidden ? { hidden: true } : {}),
+            })),
+          )
+        }
         updated = true
       }
     }
+
+    if (m.summary && m.summary.trim()) {
+      const localNotes = store.notes(m.id)
+      const canApplySummary =
+        !localNotes.enhanced || (!localNotes.edited && !m.isMine && localNotes.enhanced !== m.summary)
+      if (canApplySummary && localNotes.enhanced !== m.summary) {
+        store.setNotes(m.id, { enhanced: m.summary, edited: false })
+        updated = true
+      }
+    }
+  }
+
+  return updated
+}
+
+/**
+ * Registra todos los canales IPC de Fase 3/4 de Escriba (licencias, plantillas, contactos,
+ * invitaciones, sync E2EE y división de sesiones) sin alterar el schema de `yogurt.db`.
+ */
+export function registerEscribaIpc(deps: EscribaIpcDeps): {
+  stop: () => void
+  syncNow: () => Promise<SyncStatusDto>
+  syncMeetingUpdate: (meetingId: string, debounceMs?: number) => void
+} {
+  const getBridge = deps.bridgeLoader ?? loadEscribaBridge
+  initTemplateStore(deps.userDataDir())
+
+  let lastSyncStatus: SyncStatusDto = { ...DEFAULT_SYNC_STATUS }
+  let ticking = false
+  const pendingUpdates = new Map<string, ReturnType<typeof setTimeout>>()
+
+  const serializeSegments = (meetingId: string): string => {
+    const segs = deps.store.segments(meetingId).map((s) => ({
+      startMs: s.startMs,
+      endMs: s.endMs,
+      speaker: s.track === 'me' ? 'me' : s.speaker,
+      text: s.text,
+    }))
+    return JSON.stringify(segs)
+  }
+
+  const mirrorMeetingFromStore = (meetingId: string, shareWithIds: string[] = []): void => {
+    const m = deps.store.meeting(meetingId)
+    if (!m) throw new Error('Sesión no encontrada')
+    const notes = deps.store.notes(meetingId)
+    getBridge().syncMirrorAndShare(
+      m.id,
+      m.title || 'Sesión',
+      m.language || 'es',
+      m.startedAt,
+      m.endedAt,
+      serializeSegments(meetingId),
+      shareWithIds,
+      notes.enhanced?.trim() ? notes.enhanced : null,
+      notes.edited,
+    )
+  }
+
+  const projectIncomingVaultUpdates = async (): Promise<void> => {
+    if (!deps.isVaultActive()) return
+    const updated = await reconcileVaultIntoStore(deps.store, deps.meetingsDir(), getBridge())
     if (updated) deps.onMeetingsChanged()
   }
 
@@ -112,6 +188,42 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): { stop: () => void; sy
     } finally {
       ticking = false
     }
+  }
+
+  const flushMeetingUpdate = (meetingId: string): void => {
+    if (!deps.isVaultActive()) return
+    const m = deps.store.meeting(meetingId)
+    if (!m || m.trashedAt != null || m.state === 'recording') return
+    try {
+      const notes = deps.store.notes(meetingId)
+      const changed = getBridge().syncUpdateSharedMeeting(
+        m.id,
+        m.title || 'Sesión',
+        serializeSegments(meetingId),
+        notes.enhanced?.trim() ? notes.enhanced : null,
+        notes.edited,
+      )
+      if (changed) void syncNow()
+    } catch (err) {
+      console.warn('escriba syncMeetingUpdate failed', meetingId, err)
+    }
+  }
+
+  const syncMeetingUpdate = (meetingId: string, debounceMs = 0): void => {
+    if (!deps.isVaultActive()) return
+    const existing = pendingUpdates.get(meetingId)
+    if (existing) clearTimeout(existing)
+    if (debounceMs <= 0) {
+      pendingUpdates.delete(meetingId)
+      flushMeetingUpdate(meetingId)
+      return
+    }
+    const handle = setTimeout(() => {
+      pendingUpdates.delete(meetingId)
+      flushMeetingUpdate(meetingId)
+    }, debounceMs)
+    handle.unref?.()
+    pendingUpdates.set(meetingId, handle)
   }
 
   // ---------- Licencias offline Ed25519 ----------
@@ -266,7 +378,12 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): { stop: () => void; sy
   }
 
   return {
-    stop: () => clearInterval(timer),
+    stop: () => {
+      clearInterval(timer)
+      for (const h of pendingUpdates.values()) clearTimeout(h)
+      pendingUpdates.clear()
+    },
     syncNow,
+    syncMeetingUpdate,
   }
 }

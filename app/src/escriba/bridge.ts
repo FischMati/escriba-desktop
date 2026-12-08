@@ -93,6 +93,7 @@ export type LegacyMeetingExport = {
   summary: string | null
   summaryEdited: boolean
   hasAudio: boolean
+  isMine?: boolean
   segments: LegacySegmentExport[]
 }
 
@@ -211,7 +212,16 @@ export type EscribaNativeBridge = {
     endedAt: number | null,
     segmentsJson: string,
     shareWithIds: string[],
+    summary?: string | null,
+    summaryEdited?: boolean | null,
   ): number
+  syncUpdateSharedMeeting(
+    meetingId: string,
+    title: string,
+    segmentsJson: string,
+    summary?: string | null,
+    summaryEdited?: boolean | null,
+  ): boolean
   divisionInfo(meetingId: string): DivisionInfoDto | null
   divisionSplit(meetingId: string, seq: number): SplitResultDto
   divisionRequestSplit(meetingId: string, seq: number): boolean
