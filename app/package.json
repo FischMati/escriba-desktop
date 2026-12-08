@@ -20,8 +20,7 @@
     "ical.js": "2.2.1",
     "libsodium-wrappers-sumo": "0.8.4",
     "ml-matrix": "6.15.1",
-    "node-llama-cpp": "3.22.1",
-    "sherpa-onnx-node": "2.0.1"
+    "node-llama-cpp": "3.22.1"
   },
   "devDependencies": {
     "@animate-ui/react": "2.0.0",
@@ -57,9 +56,9 @@
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
   },
-  "productName": "Yogurt",
-  "desktopName": "yogurt.desktop",
-  "description": "Free, private, open-source AI meeting notes for Mac, Windows and Linux.",
-  "author": "Frigade",
+  "productName": "Escriba",
+  "desktopName": "escriba.desktop",
+  "description": "Transcripción local y notas con bóveda cifrada y sincronización E2EE (basado en FrigadeHQ/yogurt).",
+  "author": "Escriba (basado en Frigade/yogurt)",
   "license": "MIT"
 }

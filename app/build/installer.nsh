@@ -1,37 +1,31 @@
-; Windows installer additions (electron-builder's nsis.include).
+; Instalador Windows de Escriba (electron-builder nsis.include).
 ;
-; An update runs the old version's uninstaller first. When that crashed (#126: 0xC0000374, heap corruption, in the old
-; uninstaller itself), electron-builder's installer stopped with "Failed to uninstall old application files" and the
-; person had to download the installer by hand. Every file this version needs is written over the old ones next, and
-; the app data is never touched (deleteAppDataOnUninstall is off), so a failed old uninstaller is noted and the install
-; carries on. Both macros: a per-machine and a per-user install are checked separately.
+; En actualizaciones corre el desinstalador anterior; si falla (#126), continúa sobreescribiendo
+; los binarios sin tocar jamás la bóveda ni los datos del usuario (`deleteAppDataOnUninstall: false`).
 !include LogicLib.nsh
 
 !macro customUnInstallCheck
   ${If} ${Errors}
-    DetailPrint `The old version's uninstaller did not start; installing over it.`
+    DetailPrint `El desinstalador anterior no inició; instalando encima.`
   ${ElseIf} $R0 != 0
-    DetailPrint `The old version's uninstaller failed (code $R0); installing over it.`
+    DetailPrint `El desinstalador anterior falló (código $R0); instalando encima.`
   ${EndIf}
   ClearErrors
 !macroend
 
 !macro customUnInstallCheckCurrentUser
   ${If} ${Errors}
-    DetailPrint `The old version's uninstaller did not start; installing over it.`
+    DetailPrint `El desinstalador anterior no inició; instalando encima.`
   ${ElseIf} $R0 != 0
-    DetailPrint `The old version's uninstaller failed (code $R0); installing over it.`
+    DetailPrint `El desinstalador anterior falló (código $R0); instalando encima.`
   ${EndIf}
   ClearErrors
 !macroend
 
-; After the install folder, a page asks where to keep the AI models (5 to 12 GB), so a small C: drive
-; isn't filled. The answer goes to %APPDATA%\Yogurt\models-dir.txt, which the app reads (src/main/paths.ts modelsFolder).
-; Not asked on updates (silent), or when models are already somewhere: nothing is ever moved.
+; Luego de elegir carpeta de instalación, pregunta dónde guardar los modelos locales (5 a 12 GB).
+; La ruta se guarda en %APPDATA%\Escriba\models-dir.txt (leído por src/main/paths.ts).
 !include nsDialogs.nsh
 
-; An installer with pages would first ask "Anyone who uses this computer" or "Only for me"; the first needs an admin.
-; Yogurt is always installed just for this person (perMachine: false), so that page is skipped.
 !macro customInstallMode
   StrCpy $isForceCurrentInstall "1"
 !macroend
@@ -44,25 +38,24 @@ Function modelsPageCreate
   ${If} ${Silent}
     Abort
   ${EndIf}
-  ${If} ${FileExists} "$APPDATA\Yogurt\models-dir.txt"
+  ${If} ${FileExists} "$APPDATA\Escriba\models-dir.txt"
     Abort
   ${EndIf}
-  ${If} ${FileExists} "$APPDATA\Yogurt\models\*.*"
+  ${If} ${FileExists} "$APPDATA\Escriba\models\*.*"
     Abort
   ${EndIf}
-  StrCpy $ModelsDir "$APPDATA\Yogurt\models"
-  ; the heading above the page (MUI2 isn't loaded yet where this file is included, so set directly)
+  StrCpy $ModelsDir "$APPDATA\Escriba\models"
   GetDlgItem $0 $HWNDPARENT 1037
-  SendMessage $0 ${WM_SETTEXT} 0 "STR:Choose where the AI models go"
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:Elegí dónde guardar los modelos locales"
   GetDlgItem $0 $HWNDPARENT 1038
-  SendMessage $0 ${WM_SETTEXT} 0 "STR:They're big, so pick a drive with space."
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:Ocupan varios GB; conviene un disco con espacio libre."
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 36u "Yogurt downloads its AI models once, about 5 to 12 GB. Choose where to keep them. A drive with room to spare is best."
+  ${NSD_CreateLabel} 0 0 100% 36u "Escriba descarga sus modelos de transcripción y resumen una sola vez (entre 5 y 12 GB). Elegí la carpeta donde guardarlos."
   Pop $0
   ${NSD_CreateDirRequest} 0 44u 76% 13u "$ModelsDir"
   Pop $ModelsField
-  ${NSD_CreateBrowseButton} 78% 43u 22% 15u "Browse..."
+  ${NSD_CreateBrowseButton} 78% 43u 22% 15u "Examinar..."
   Pop $0
   ${NSD_OnClick} $0 modelsBrowse
   nsDialogs::Show
@@ -70,7 +63,7 @@ FunctionEnd
 
 Function modelsBrowse
   ${NSD_GetText} $ModelsField $0
-  nsDialogs::SelectFolderDialog "Folder for Yogurt's AI models" "$0"
+  nsDialogs::SelectFolderDialog "Carpeta para los modelos locales de Escriba" "$0"
   Pop $0
   ${If} $0 != error
     ${NSD_SetText} $ModelsField "$0"
@@ -80,17 +73,16 @@ FunctionEnd
 Function modelsPageLeave
   ${NSD_GetText} $ModelsField $ModelsDir
   ${If} $ModelsDir == ""
-  ${OrIf} $ModelsDir == "$APPDATA\Yogurt\models"
+  ${OrIf} $ModelsDir == "$APPDATA\Escriba\models"
     Return
   ${EndIf}
   CreateDirectory "$ModelsDir"
   ${IfNot} ${FileExists} "$ModelsDir\*.*"
-    MessageBox MB_ICONEXCLAMATION "Yogurt can't use that folder. Pick another one."
+    MessageBox MB_ICONEXCLAMATION "Escriba no puede usar esa carpeta. Elegí otra."
     Abort
   ${EndIf}
-  CreateDirectory "$APPDATA\Yogurt"
-  ; UTF-16 with a byte-order mark, so any folder name survives
-  FileOpen $0 "$APPDATA\Yogurt\models-dir.txt" w
+  CreateDirectory "$APPDATA\Escriba"
+  FileOpen $0 "$APPDATA\Escriba\models-dir.txt" w
   FileWriteWord $0 0xFEFF
   FileWriteUTF16LE $0 "$ModelsDir"
   FileClose $0

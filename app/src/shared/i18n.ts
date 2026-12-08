@@ -98,8 +98,10 @@ export function onLanguage(l: () => void) {
   return () => { listeners.delete(l) }
 }
 
+import { brandText } from '../escriba/brand'
+
 /** The text in the current language */
-export const t = (text: string, vars?: Vars) => translate(tables, current, text, vars)
+export const t = (text: string, vars?: Vars) => brandText(translate(tables, current, text, vars))
 /** Marks text to translate where it's shown (lists and constants); returns it unchanged */
 export const msg = (text: string) => text
 

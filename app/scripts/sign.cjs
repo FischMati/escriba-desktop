@@ -6,6 +6,8 @@ const HELPERS = {
   'yogurt-audio': 'entitlements.audio.plist',
   'yogurt-notifications.node': 'entitlements.none.plist',
   'yogurt-mac': 'entitlements.mac-helper.plist',
+  'escriba-bridge.node': 'entitlements.none.plist',
+  'escriba-llm-worker': 'entitlements.none.plist',
   'whisper-server': 'entitlements.none.plist',
   'parakeet-server': 'entitlements.none.plist',
   'yogurt-mcp': 'entitlements.none.plist',

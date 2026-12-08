@@ -22,6 +22,10 @@ describe('each helper gets only what it uses', () => {
   it('whisper-server: nothing', () => {
     expect(keys(helperEntitlements(`${bin}/whisper-server`, build))).toEqual([])
   })
+  it('escriba-bridge.node and escriba-llm-worker: nothing', () => {
+    expect(keys(helperEntitlements(`${bin}/escriba-bridge.node`, build))).toEqual([])
+    expect(keys(helperEntitlements(`${bin}/escriba-llm-worker`, build))).toEqual([])
+  })
   it("Electron's own files keep electron-builder's choice; an unknown helper is an error", () => {
     expect(helperEntitlements('/x/Yogurt.app/Contents/Frameworks/Yogurt Helper.app', build)).toBeNull()
     expect(() => helperEntitlements(`${bin}/something-new`, build)).toThrow(/something-new/)
