@@ -4,6 +4,7 @@ import type { VoiceModelState } from '../shared/beta'
 import { audioUpload } from './audioUpload'
 import type { WidgetLayout } from '../shared/widgetMorph'
 import { contextBridge, ipcRenderer } from 'electron'
+import { escribaPreloadApi } from '../escriba/preload'
 import { capabilities, platformOf } from '../shared/platform'
 import { phoneCompanionOn, type CompanionStatus } from '../shared/companion'
 import type { AutoExportState, ChatView, ConversationSummary, ConversationView, NoteView, PromptAction, PromptView, SetupState, UpdateStatus, WidgetView, YogurtApi } from '../shared/types'
@@ -390,3 +391,4 @@ const api: YogurtApi = {
   },
 }
 contextBridge.exposeInMainWorld('yogurt', api)
+contextBridge.exposeInMainWorld('escriba', escribaPreloadApi)

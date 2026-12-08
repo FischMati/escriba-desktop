@@ -236,11 +236,12 @@ function companionTables(db: DatabaseSync) {
 }
 
 /** Meetings, transcripts and notes in one SQLite file, with full-text search. */
+export type DbFactory = (file: string) => DatabaseSync
 export class Store {
   /** public only so tests can poke at tables */
   readonly db: DatabaseSync
-  constructor(file: string) {
-    this.db = new DatabaseSync(file)
+  constructor(file: string, openDb?: DbFactory) {
+    this.db = openDb ? openDb(file) : new DatabaseSync(file)
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
@@ -977,4 +978,4 @@ export class Store {
   }
 }
 
-export function openStore(file: string): Store { return new Store(file) }
+export function openStore(file: string, openDb?: DbFactory): Store { return new Store(file, openDb) }

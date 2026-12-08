@@ -121,6 +121,9 @@ import { companionWanted } from './companion/gate'
 import { createEscribaSetup, escribaCatalog, type EscribaSetup } from '../escriba/qwen3Setup'
 import { createQwen3Asr } from '../escriba/qwen3Asr'
 import { escribaAutoExportEnabled, escribaCompanionEnabled, escribaMcpEnabled, registerDisabledAutoExportIpc, registerDisabledMcpIpc } from '../escriba/disabledSurfaces'
+import { createVaultGate } from '../escriba/vaultGate'
+import { importLegacySessionsIntoStore } from '../escriba/legacyMigration'
+import { createEncryptedAudioHandler, decryptedTrackIterable, decryptMeetingAudioForAppend, encryptedTrackFile, encryptMeetingAudio } from '../escriba/encryptedAudio'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { RecordingIndicator, NoteSaveResult, StartResult } from '../shared/types'
 
@@ -691,7 +694,7 @@ function startDetection(refreshCalendarLinks: () => void) {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!primary) return
   console.info('APP', `trusting ${systemCerts} certificates from the system on top of the built-in ones`)
   // #147: which start this was (login, an AI app, an update, the person), so a log says what opened Yogurt
@@ -781,9 +784,15 @@ app.whenReady().then(() => {
   ipcMain.handle('setup:retry', () => setup.retry())
   ipcMain.handle('setup:skip-upgrade', () => setup.skipUpgrade())
   ipcMain.handle('setup:download-upgrade', () => setup.downloadUpgrade())
-  const store = openStore(join(userDataDir(), 'yogurt.db'))
+  // Compuerta de bóveda (Vault Gate): bloquea antes de abrir la DB hasta desbloquear con Argon2id en Rust.
+  const vaultGate = createVaultGate()
+  await vaultGate.waitForUnlock({ ensureWindow: () => { if (!win || win.isDestroyed()) createWindow(); else presentMain() } })
+  const store = openStore(join(userDataDir(), 'yogurt.db'), vaultGate.dbFactory())
   storeRef = store
   store.markInterrupted()
+  if (vaultGate.isVaultActive()) {
+    await importLegacySessionsIntoStore(store, join(userDataDir(), 'meetings')).catch((e) => console.error('legacy session import failed', e))
+  }
   const settingsFile = join(userDataDir(), 'settings.json')
   initMeetings(store, () => loadSettings(settingsFile))
   // the person's own names, never given to the other side: the one in Settings and the Mac's
@@ -977,10 +986,16 @@ app.whenReady().then(() => {
     helper: audioHelperPath, tellApart: voicesProcess(join(__dirname, 'voices.js')),
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
   })
-  // Al cerrar la grabación y terminar el pipeline ASR, descargar `escriba-llm-worker` para liberar ~2,5 GB antes del resumen.
+  // Al cerrar la grabación y terminar el pipeline ASR, descargar `escriba-llm-worker` y cifrar pistas en disco.
   onMeetingStopSaved((m) => {
     if (m.transcriptionDeferred) return
-    void recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(() => qwen3Asr.unloadIfIdle(transcribing)).catch((e) => console.error('qwen3Asr: unload after meeting failed', e))
+    void recordingFinished(m.id).then(() => transcriptFinished(m.id)).then(async () => {
+      await qwen3Asr.unloadIfIdle(transcribing)
+      if (vaultGate.isVaultActive()) {
+        await recordingSettled(m.id)
+        await encryptMeetingAudio(meetingDir(m.id), audioKinds)
+      }
+    }).catch((e) => console.error('qwen3Asr/audio-encrypt after meeting failed', e))
   })
   const notes = hookNotes({
     voiced: (id) => voices.forSummary(id),
@@ -1003,9 +1018,9 @@ app.whenReady().then(() => {
       await recordingSettled(id)
       const tracks: Partial<Record<'me'|'them',AsyncIterable<Float32Array>>> = {}
       for(const track of ['me','them'] as const) {
-        const file=trackFile(meetingDir(id),track,audioKinds)
-        if(file?.endsWith('.wav'))tracks[track]=uploadedAudio(file)
-        else if(file)tracks[track]=helperDecode(audioHelperPath(),file)
+        const file=encryptedTrackFile(meetingDir(id),track,audioKinds)
+        if(file?.endsWith('.wav')||file?.endsWith('.wav.enc'))tracks[track]=decryptedTrackIterable(file,uploadedAudio)
+        else if(file)tracks[track]=decryptedTrackIterable(file,p=>helperDecode(audioHelperPath(),p))
       }
       return tracks
     },
@@ -1078,6 +1093,7 @@ app.whenReady().then(() => {
       clearTimeout(timer)
       await rejoined
       if (finishing || !store.meeting(id)) return { error: 'failed' }
+      if (vaultGate.isVaultActive()) await decryptMeetingAudioForAppend(join(userDataDir(), 'meetings', id), audioKinds)
       const append = await prepareAppend(join(userDataDir(), 'meetings', id))
       // Deleted audio must not restart a retained transcript at zero.
       if (!append.startMs) append.startMs = store.segments(id, { hidden: true }).reduce((end, s) => Math.max(end, s.endMs), Math.max(append.startMs, store.meeting(id)?.durationMs ?? 0))
@@ -1170,13 +1186,13 @@ app.whenReady().then(() => {
   const audioKinds: AudioExt[] = isFake() && process.env.YOGURT_FAKE_AUDIO_M4A === '1' ? ['m4a'] : audioExts(process.platform, isFake())
   const meetingDir = (id: string) => join(userDataDir(), 'meetings', id)
   const finishedMeeting = (id: string) => { const m = store.meeting(id); return !!m && m.state !== 'recording' }
-  protocol.handle(AUDIO_SCHEME, createAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds }))
+  protocol.handle(AUDIO_SCHEME, createEncryptedAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds }))
   ipcMain.handle('audio:delete', (_e, id: unknown) => isId(id) ? removeRecording(id) : 'missing')
   ipcMain.handle('audio:tracks', async (_e, id: unknown) => {
     if (!isId(id) || !finishedMeeting(id)) return []
     // a join (after the meeting, or left over from a crash and redone at launch) rewrites the files: wait for it, 30 s at most
     await Promise.all([recordingSettled(id), rejoined])
-    return (['me', 'them'] as const).filter((t) => !!trackFile(meetingDir(id), t, audioKinds))
+    return (['me', 'them'] as const).filter((t) => !!encryptedTrackFile(meetingDir(id), t, audioKinds))
   })
   // the mic picker under the note's bar: the mics, the chosen one, and switching while recording
   hookMics({ helper: micListHelper(process.platform) === 'system' || isFake() ? runHelper : audioHelper.run, settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
@@ -1601,9 +1617,18 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('nav:current', () => route)
   ipcMain.handle('nav:take-ask', () => { const pending = pendingAsk; pendingAsk = false; return pending })
+  vaultGate.setLockTeardown(async () => {
+    const rec = activeMeeting()
+    if (rec) stopMeeting(rec.id, 'quit')
+    await settleRecording().then(() => settleTranscription())
+    if (rec && vaultGate.isVaultActive()) await encryptMeetingAudio(meetingDir(rec.id), audioKinds)
+    await Promise.all([qwen3Asr.unload(), model.unload().catch(() => {}), embedder.unload().catch(() => {})])
+    try { store.close() } catch { /* already closed */ }
+  }, () => !!activeMeeting())
+  vaultGate.markReady()
   // opened at login: just the menu bar, until a call or a click
   // opened by an AI app's yogurt-mcp: the same, so no window jumps in front of it, and no call watching either (#147)
-  if (quietStart!.window()) createWindow()
+  if (quietStart!.window() && (!win || win.isDestroyed())) createWindow()
   startDetection(() => calendarLinks?.invalidate())
   void setup.start()
   // new versions from GitHub Releases, downloaded in the background and installed on quit

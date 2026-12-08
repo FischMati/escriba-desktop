@@ -331,6 +331,12 @@ impl UnlockedVault {
         &self.profile
     }
 
+    /// Deriva una subclave determinística desde la clave maestra (MK).
+    /// Se mantiene estable frente a cambios de contraseña o recuperación con código.
+    pub fn derive_subkey(&self, info: &[u8]) -> SecretKey {
+        self.mk.derive(info)
+    }
+
     pub fn update_profile_name(&mut self, name: &str) -> Result<()> {
         self.profile.display_name = clean_name(name);
         self.put("profile", "self", &self.profile)

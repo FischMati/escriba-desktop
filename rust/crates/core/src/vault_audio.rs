@@ -205,6 +205,41 @@ impl UnlockedVault {
         Ok(wav)
     }
 
+    /// Exporta todos los clips cifrados de una sesión legacy en un único buffer WAV PCM16 16 kHz mono
+    /// (preservando silencios entre huecos) para migrarlo sin pérdidas al formato de audio cifrado en disco.
+    pub fn export_meeting_audio_wav(&self, id: &Uuid) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        if !self.is_mine(&self.meeting(id)?) {
+            return Ok(None);
+        }
+        let key = self.audio_key(id)?;
+        let headers = self.audio_headers(id, &key)?;
+        if headers.is_empty() {
+            return Ok(None);
+        }
+        let total_frames = headers.last().map(|h| h.end()).unwrap_or(0);
+        let total_bytes = usize::try_from(total_frames.saturating_mul(2))
+            .map_err(|_| Error::Format("audio demasiado grande para exportar".into()))?;
+        let size = u32::try_from(total_bytes)
+            .map_err(|_| Error::Format("audio demasiado grande para WAV".into()))?;
+        let mut wav = Zeroizing::new(vec![0u8; 44 + total_bytes]);
+        wav[0..4].copy_from_slice(b"RIFF");
+        wav[4..8].copy_from_slice(&(36u32.saturating_add(size)).to_le_bytes());
+        wav[8..24].copy_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav[24..28].copy_from_slice(&AUDIO_RATE.to_le_bytes());
+        wav[28..32].copy_from_slice(&(AUDIO_RATE * 2).to_le_bytes());
+        wav[32..40].copy_from_slice(b"\x02\0\x10\0data");
+        wav[40..44].copy_from_slice(&size.to_le_bytes());
+        for (i, header) in headers.iter().enumerate() {
+            let pcm = self.read_pcm(id, &key, i as u32)?;
+            let dst_off = 44 + (header.start as usize) * 2;
+            let dst_end = dst_off + pcm.len();
+            if dst_end <= wav.len() {
+                wav[dst_off..dst_end].copy_from_slice(&pcm);
+            }
+        }
+        Ok(Some(wav))
+    }
+
     /// Descifra solo los clips que cubren `[from_ms, to_ms]` como PCM mono 16 kHz en `[-1, 1]`.
     /// Devuelve `(inicio_ms_real, muestras)` con ceros en eventuales huecos internos.
     pub fn meeting_audio_window_f32(

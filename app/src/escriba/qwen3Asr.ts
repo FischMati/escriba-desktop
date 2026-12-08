@@ -66,6 +66,11 @@ export function cleanQwen3Text(raw: string, prompt: string | undefined, audioMs:
   return text
 }
 
+export type Qwen3Bridge = Pick<
+  EscribaNativeBridge,
+  'bridgeInfo' | 'qwen3Hint' | 'qwen3AsrLoad' | 'qwen3AsrTranscribe' | 'qwen3AsrUnload' | 'qwen3AsrStatus'
+>
+
 export type Qwen3AsrOptions = {
   /** Rutas verificadas de `Qwen3-ASR-1.7B.Q8_0.gguf` y su `mmproj`. */
   paths: () => Qwen3Paths | undefined
@@ -78,7 +83,7 @@ export type Qwen3AsrOptions = {
   /** Usar aceleración GPU (Metal en Mac, Vulkan en Windows). Por defecto `true`. */
   gpu?: () => boolean
   /** Inyección para tests unitarios (si se omite, carga `escriba-bridge.node`). */
-  bridge?: EscribaNativeBridge
+  bridge?: Qwen3Bridge
   /** Ruta explícita a `escriba-llm-worker` (opcional; por defecto `resources/bin/`). */
   workerPath?: () => string
 }
@@ -99,8 +104,8 @@ export type Qwen3AsrController = {
 }
 
 export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
-  let native: EscribaNativeBridge | undefined = opts.bridge
-  const getBridge = (): EscribaNativeBridge => {
+  let native: Qwen3Bridge | undefined = opts.bridge
+  const getBridge = (): Qwen3Bridge => {
     if (!native) native = loadEscribaBridge()
     return native
   }
@@ -109,7 +114,7 @@ export function createQwen3Asr(opts: Qwen3AsrOptions): Qwen3AsrController {
   let loadedKey: string | undefined
   let inFlight = 0
 
-  const ensureLoaded = async (): Promise<EscribaNativeBridge> => {
+  const ensureLoaded = async (): Promise<Qwen3Bridge> => {
     const paths = opts.paths()
     if (!paths) {
       throw new Error('Qwen3-ASR todavía no terminó de descargarse.')

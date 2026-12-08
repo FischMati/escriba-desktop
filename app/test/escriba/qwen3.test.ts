@@ -12,12 +12,13 @@ import { createPipeline } from '../../src/main/asr/pipeline'
 import { loadAec3 } from '../../src/main/asr/aec3'
 import { createCleanMic } from '../../src/main/asr/cleanMic'
 import { respell } from '../../src/main/vocab'
-import { loadEscribaBridge, type EscribaNativeBridge } from '../../src/escriba/bridge'
+import { loadEscribaBridge } from '../../src/escriba/bridge'
 import {
   buildQwen3Prompt,
   cleanQwen3Text,
   createQwen3Asr,
   qwen3LanguageParam,
+  type Qwen3Bridge,
 } from '../../src/escriba/qwen3Asr'
 import {
   createEscribaSetup,
@@ -120,7 +121,7 @@ describe('createQwen3Asr adapter', () => {
       return was
     })
 
-    const fakeBridge: EscribaNativeBridge = {
+    const fakeBridge: Qwen3Bridge = {
       bridgeInfo: () => ({ version: '0.1.0', sandboxExpected: true, sandboxUnavailable: null }),
       qwen3Hint: (vocab, names) => buildQwen3Prompt(vocab ? vocab.split(',') : [], names) ?? null,
       qwen3AsrLoad,

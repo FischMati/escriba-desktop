@@ -25,8 +25,13 @@ import { useFolderRead } from './folders'
 import { useSearchRecents } from './useSearchRecents'
 import { isSettingsRoute } from '../../shared/routes'
 import type { LibrarySource, MeetingSearch as SearchRequest, MeetingView, OnboardingPlan, SetupState } from '../../shared/types'
+import { EscribaShell } from './escriba/Shell'
 
 export function App() {
+  return <EscribaShell><YogurtApp /></EscribaShell>
+}
+
+function YogurtApp() {
   const [setupFailed, setSetupFailed] = useState(false)
   const [setupAttempt, setSetupAttempt] = useState(0)
   const [recordingWait, setRecordingWait] = useState<boolean>()

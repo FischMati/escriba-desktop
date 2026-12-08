@@ -44,13 +44,85 @@ export type Qwen3Status = {
   model?: string | null
 }
 
+export type SqlRunResult = {
+  changes: number
+  lastInsertRowid: number
+}
+
+export type NativeSqlCipherDb = {
+  exec(sql: string): void
+  runQuery(sql: string, params: unknown[]): SqlRunResult
+  getQuery(sql: string, params: unknown[]): Record<string, unknown> | null | undefined
+  allQuery(sql: string, params: unknown[]): Record<string, unknown>[]
+  snapshotTo(destPath: string): void
+  openSibling(siblingPath: string, readOnly?: boolean): NativeSqlCipherDb
+  isEncrypted(): boolean
+  close(): void
+}
+
+export type VaultStatusInfo = {
+  exists: boolean
+  unlocked: boolean
+  hasLegacy: boolean
+  legacyPath?: string | null
+  displayName?: string | null
+  identityFingerprint?: string | null
+}
+
+export type VaultProfile = {
+  displayName: string
+  createdAt: number
+}
+
+export type LegacySegmentExport = {
+  seq: number
+  track: 'me' | 'them'
+  startMs: number
+  endMs: number
+  text: string
+  speaker: string | null
+  hidden: boolean
+}
+
+export type LegacyMeetingExport = {
+  id: string
+  title: string
+  startedAt: number
+  endedAt: number | null
+  language: string
+  summary: string | null
+  summaryEdited: boolean
+  hasAudio: boolean
+  segments: LegacySegmentExport[]
+}
+
+export type AudioEncMeta = {
+  plainSize: number
+  ext: string
+  chunkSize: number
+}
+
 export type EscribaNativeBridge = {
+  SqlCipherDb: new (path: string, keyHex?: string | null, readOnly?: boolean) => NativeSqlCipherDb
   bridgeInfo(): BridgeInfo
   qwen3Hint(vocabulary: string, names: string[]): string | null
   qwen3AsrLoad(opts: Qwen3LoadOpts): Promise<Qwen3ReadyInfo>
   qwen3AsrTranscribe(opts: Qwen3TranscribeOpts): Promise<Qwen3TranscriptResult>
   qwen3AsrUnload(): Promise<boolean>
   qwen3AsrStatus(): Qwen3Status
+  vaultStatus(dataDir: string, legacyDir?: string | null): VaultStatusInfo
+  vaultCreate(dataDir: string, displayName: string, passphrase: string): Promise<{ recoveryCode: string; profile: VaultProfile }>
+  vaultUnlock(dataDir: string, passphrase: string, legacyDir?: string | null): Promise<{ profile: VaultProfile; adoptedLegacy: boolean }>
+  vaultRecover(dataDir: string, recoveryCode: string, newPassphrase: string, legacyDir?: string | null): Promise<VaultProfile>
+  vaultChangePassphrase(currentPassphrase: string, newPassphrase: string): Promise<void>
+  vaultLock(): boolean
+  openVaultStoreDb(dbPath: string, readOnly?: boolean): NativeSqlCipherDb
+  vaultExportLegacySessions(): LegacyMeetingExport[]
+  vaultExportLegacyAudioEnc(meetingId: string, destEncPath: string): Promise<boolean>
+  encryptAudioFile(plainPath: string, encPath: string, ext: string, removePlain?: boolean): Promise<number>
+  audioEncMeta(encPath: string): AudioEncMeta
+  decryptAudioRange(encPath: string, start: number, end: number): Buffer
+  decryptAudioToFile(encPath: string, destPath: string): Promise<AudioEncMeta>
 }
 
 const require = createRequire(import.meta.url)

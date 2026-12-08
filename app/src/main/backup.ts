@@ -10,6 +10,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isEncryptedDb } from '../escriba/encryptedDb'
 import { isId } from './ipcArgs'
 import { pack, unpack } from './zip'
 
@@ -153,8 +154,9 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
   let staging: string | undefined
   try {
     const file = join(work, 'yogurt.db')
-    o.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
-    const snap = new DatabaseSync(file)
+    if (isEncryptedDb(o.db)) o.db.snapshotTo(file)
+    else o.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
+    const snap = isEncryptedDb(o.db) ? o.db.openSibling(file) : new DatabaseSync(file)
     // meetings in the Trash are on their way out: not in the backup (their rows go with them by ON DELETE CASCADE)
     snap.exec('PRAGMA foreign_keys = ON')
     // the iPhone pairing and what it has fetched belong to this Mac: never in a backup (triggers first, they write the log)
@@ -216,7 +218,7 @@ export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; z
     try { raw = JSON.parse(manifest) } catch { return { ok: false, error: 'invalid' } }
     const ok = checkManifest(raw)
     if (ok !== 'ok') return { ok: false, error: ok }
-    from = new DatabaseSync(join(work, 'yogurt.db'), { readOnly: true })
+    from = isEncryptedDb(o.db) ? o.db.openSibling(join(work, 'yogurt.db'), { readOnly: true }) : new DatabaseSync(join(work, 'yogurt.db'), { readOnly: true })
     if (!tables(from).has('meetings') || !columns(from, 'meetings').some((c) => c.name === 'id')) return { ok: false, error: 'invalid' }
     for (const id of newIds(o.db, from).add) {
       const src = join(work, 'meetings', id), dest = join(o.meetingsDir, id)
