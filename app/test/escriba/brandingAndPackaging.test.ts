@@ -35,7 +35,7 @@ describe('Fase 4: Rebranding Escriba, español por defecto, limpieza y empaqueta
     expect(builder).toContain('productName: Escriba')
     expect(builder).toContain('deleteAppDataOnUninstall: false')
     expect(builder).toContain('artifactName: Escriba-mac-${arch}.${ext}')
-    expect(builder).toContain('artifactName: Escriba-windows-${arch}.${ext}')
+    expect(builder).toContain('artifactName: Escriba_${version}_x64-setup.${ext}')
     expect(builder).not.toContain('sherpa-onnx')
     expect(existsSync(join(__dirname, '../../build/icon.icns'))).toBe(true)
     expect(existsSync(join(__dirname, '../../build/icon.ico'))).toBe(true)

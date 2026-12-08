@@ -1,8 +1,47 @@
 import type { Catalog, CatalogAsr } from '@yogurt/picker'
+import { copyFileSync, existsSync, linkSync, mkdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ensureFile, fileNameFor, isVerified, type DownloadDeps } from '../main/downloader'
 import { friendly, SetupController, type Installed, type SetupDeps } from '../main/setup'
 import type { SetupState } from '../shared/types'
+
+function legacyModelsDir(): string | undefined {
+  if (process.env.ESCRIBA_LEGACY_DIR) return join(process.env.ESCRIBA_LEGACY_DIR, 'models')
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'com.fischmati.escriba', 'models')
+  if (process.platform === 'win32' && process.env.APPDATA) return join(process.env.APPDATA, 'com.fischmati.escriba', 'models')
+  return undefined
+}
+
+/**
+ * Reutiliza sin volver a descargar los archivos Qwen3-ASR 1.7B (~2.5 GB) ya presentes en una
+ * instalación previa de Escriba (`com.fischmati.escriba/models`), enlazando o copiando hacia
+ * `<modelsDir>/asr/` antes de que `ensureFile` verifique su SHA-256.
+ */
+function reuseLegacyQwen3Models(asrDir: string): void {
+  const srcDir = legacyModelsDir()
+  if (!srcDir || !existsSync(srcDir)) return
+  for (const item of [QWEN3_ASR_MODEL, QWEN3_MMPROJ_MODEL]) {
+    const file = fileNameFor(item.url)
+    const dst = join(asrDir, file)
+    if (existsSync(dst)) continue
+    const src = join(srcDir, file)
+    if (!existsSync(src)) continue
+    try {
+      const st = statSync(src)
+      if (!st.isFile() || st.size !== item.bytes) continue
+      mkdirSync(asrDir, { recursive: true })
+      try {
+        linkSync(src, dst)
+      } catch {
+        copyFileSync(src, dst)
+      }
+      console.info('ESCRIBA MODELS', `reutilizado ${file} desde instalación previa`)
+    } catch {
+      /* fallback a descarga normal */
+    }
+  }
+}
 
 /** Especificación exacta de Qwen3-ASR 1.7B Q8_0 + mmproj de Escriba (models/manifest.json). */
 export const QWEN3_ASR_MODEL: CatalogAsr = {
@@ -158,6 +197,7 @@ export function createEscribaSetup(deps: EscribaSetupDeps): EscribaSetup {
     try {
       phaseOverride = { phase: 'checking', fraction: 0 }
       emit()
+      if (!deps.sha256Override) reuseLegacyQwen3Models(asrDir)
       await ensureMmproj(deps.download)
       phaseOverride = undefined
       await inner.start()

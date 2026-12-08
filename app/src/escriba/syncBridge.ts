@@ -282,7 +282,7 @@ export function registerEscribaIpc(deps: EscribaIpcDeps): {
   ipcMain.handle('escriba:sync:status', () => lastSyncStatus)
   ipcMain.handle('escriba:sync:now', () => syncNow())
   ipcMain.handle('escriba:sync:settings', () => {
-    if (!deps.isVaultActive()) return { syncEnabled: false, relayUrl: 'https://relay.escriba.ar' }
+    if (!deps.isVaultActive()) return { syncEnabled: false, relayUrl: 'https://escriba-relay.escriba-relay-cf.workers.dev' }
     return getBridge().syncGetSettings()
   })
   ipcMain.handle('escriba:sync:set-settings', (_e, args: { syncEnabled?: boolean; relayUrl?: string }) => {

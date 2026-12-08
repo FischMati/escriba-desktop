@@ -23,7 +23,10 @@ use uuid::Uuid;
 
 use crate::vault_state::with_vault;
 
-pub const DEFAULT_RELAY_URL: &str = "https://relay.escriba.ar";
+pub const DEFAULT_RELAY_URL: &str = match option_env!("ESCRIBA_DEFAULT_RELAY") {
+    Some(url) if !url.is_empty() => url,
+    _ => "https://escriba-relay.escriba-relay-cf.workers.dev",
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

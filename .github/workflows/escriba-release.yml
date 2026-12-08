@@ -28,7 +28,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build native helpers, escriba-bridge, escriba-llm-worker, and Electron bundle
         env:
-          ESCRIBA_LICENSE_PUBKEY: ${{ secrets.ESCRIBA_LICENSE_PUBKEY || vars.ESCRIBA_LICENSE_PUBKEY }}
+          ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}
+          ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
         run: pnpm --filter @yogurt/app build
       - name: Package macOS arm64 DMG & ZIP
         working-directory: app
@@ -42,7 +43,7 @@ jobs:
           if [ -n "${CSC_LINK:-}" ]; then
             pnpm exec electron-builder --mac dmg zip --arm64 --publish never
           else
-            pnpm exec electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=null
+            pnpm exec electron-builder --mac dmg zip --arm64 --publish never -c.mac.identity=null -c.dmg.sign=false
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -99,7 +100,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build native helpers, escriba-bridge (SQLCipher), escriba-llm-worker (Vulkan), and Electron bundle
         env:
-          ESCRIBA_LICENSE_PUBKEY: ${{ secrets.ESCRIBA_LICENSE_PUBKEY || vars.ESCRIBA_LICENSE_PUBKEY }}
+          ESCRIBA_LICENSE_PUBKEY: ${{ vars.ESCRIBA_LICENSE_PUBKEY || secrets.ESCRIBA_LICENSE_PUBKEY }}
+          ESCRIBA_DEFAULT_RELAY: ${{ vars.ESCRIBA_DEFAULT_RELAY || secrets.ESCRIBA_DEFAULT_RELAY }}
           CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/ci/ggml-portable.cmake
         run: pnpm --filter @yogurt/app build
       - name: Incluir vulkan-1.dll y runtime Visual C++ junto a escriba-llm-worker.exe
@@ -119,5 +121,5 @@ jobs:
         with:
           name: escriba-windows-x64
           path: |
-            app/dist/Escriba-windows-x64.exe
+            app/dist/Escriba_*_x64-setup.exe
             app/dist/latest.yml

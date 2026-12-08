@@ -20,8 +20,8 @@ const SAVE_STEP_MS: i64 = 60_000;
 const UNSAVED_MAX_MS: i64 = DAY_MS;
 
 const ISSUER_PUBKEY_HEX: &str = match option_env!("ESCRIBA_LICENSE_PUBKEY") {
-    Some(k) => k,
-    None => license::DEV_ISSUER_PUBKEY_HEX,
+    Some(k) if !k.is_empty() => k,
+    _ => license::DEV_ISSUER_PUBKEY_HEX,
 };
 
 #[derive(Clone, Debug, Serialize)]

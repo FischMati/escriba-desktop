@@ -78,7 +78,7 @@ win:
   extraResources:
     - { from: resources/dict, to: dict }
     - { from: resources, to: ., filter: ["tray-color*.png", "tray-recording*.png"] }
-  artifactName: Escriba-windows-${arch}.${ext}
+  artifactName: Escriba_${version}_x64-setup.${ext}
   signExts: [".dll", ".node"]
   target:
     - target: nsis

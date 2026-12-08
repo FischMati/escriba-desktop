@@ -119,7 +119,8 @@ const bridgeArtifact = join(
   rustDir, 'target', 'release',
   mac ? 'libescriba_bridge.dylib' : win ? 'escriba_bridge.dll' : 'libescriba_bridge.so',
 )
-if (existsSync(bridgeOut) && statSync(bridgeOut).mtimeMs > newest(join(rustDir, 'crates'))) {
+const forceBridge = !!process.env.ESCRIBA_LICENSE_PUBKEY || !!process.env.ESCRIBA_DEFAULT_RELAY
+if (!forceBridge && existsSync(bridgeOut) && statSync(bridgeOut).mtimeMs > newest(join(rustDir, 'crates'))) {
   console.log('escriba-bridge.node is up to date')
 } else {
   run('cargo', ['build', '--release', '-p', 'escriba-bridge'], { cwd: rustDir })

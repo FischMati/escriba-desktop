@@ -29,7 +29,7 @@ export function feedFile(platform: string): string {
 }
 
 /** The newest release's feed, as GitHub serves it: the same file, and the same download count, as the updater's own check. */
-export const feedUrl = (platform: string): string => `https://github.com/FrigadeHQ/yogurt/releases/latest/download/${feedFile(platform)}`
+export const feedUrl = (platform: string): string => `https://github.com/FischMati/escriba-descargas/releases/latest/download/${feedFile(platform)}`
 
 /**
  * Installed copies update themselves from GitHub Releases (latest-mac.yml, latest.yml for the Windows installer,
