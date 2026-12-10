@@ -4,7 +4,7 @@
 
 Esta base es un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT, base `40361166`) diseñado para absorber actualizaciones upstream con mínimos conflictos aislando la lógica propia bajo `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-> **Advertencia de seguridad:** aunque Escriba implementa criptografía moderna en reposo y tránsito, **todavía no debe usarse con datos clínicos o sensibles reales** hasta completar los hallazgos internos de seguridad (`MAT-34`–`MAT-37`), firma/notarización de binarios (`MAT-38`) y una auditoría criptográfica externa.
+> **Advertencia de seguridad:** aunque Escriba implementa criptografía moderna en reposo y tránsito, **todavía no debe usarse con datos clínicos o sensibles reales** hasta completar los hallazgos internos de seguridad (`MAT-30`, `MAT-34`–`MAT-37`), firma/notarización de binarios (`MAT-38`) y una auditoría criptográfica externa.
 
 ---
 
