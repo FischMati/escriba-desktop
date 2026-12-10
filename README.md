@@ -1,241 +1,37 @@
-<div align="center"><strong>English</strong><span> · </span><a href="README.fr.md">Français</a><span> · </span><a href="README.de.md">Deutsch</a><span> · </span><a href="README.es.md">Español</a><span> · </span><a href="README.pt-BR.md">Português (Brasil)</a><span> · </span><a href="README.it.md">Italiano</a><span> · </span><a href="README.ja.md">日本語</a><span> · </span><a href="README.zh-CN.md">简体中文</a><span> · </span><a href="README.ar.md">العربية</a><span> · </span><a href="README.tr.md">Türkçe</a><span> · </span><a href="README.vi.md">Tiếng Việt</a><span> · </span><a href="README.ru.md">Русский</a><span> · </span><a href="README.uk.md">Українська</a></div>
-<br />
+# Escriba Desktop
 
-<p align="center"><a href="https://yogurt.so?utm_source=github&utm_medium=readme&utm_campaign=yogurt"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-banner-app-dark.webp"><img src="docs/assets/readme-banner-app-light.webp" width="880" alt="Yogurt. AI meeting notes without a bot. The app showing a launch planning meeting with Ask open."></picture></a></p>
+Transcripción privada de conversaciones 1:1 con IA local (**Qwen3-ASR 1.7B** + **Gemma 4**), bóveda cifrada **SQLCipher 4** y sincronización **cifrada de extremo a extremo poscuántica (HPKE + X-Wing)** a través de un relay ciego.
 
-<div align="center"><strong>Yogurt</strong></div>
-<div align="center">Private AI meeting notes, with no bot in your call.<br />A free, open-source alternative to Granola, Otter and Fireflies.</div>
-<br />
-<div align="center">
-<a href="https://yogurt.so?utm_source=github&utm_medium=readme&utm_campaign=yogurt">Website</a>
-<span> · </span>
-<a href="https://github.com/FrigadeHQ/yogurt">GitHub</a>
-</div>
+Basado en un fork de [FrigadeHQ/yogurt](https://github.com/FrigadeHQ/yogurt) (licencia MIT), aislando el código propio de Escriba en `app/src/escriba/`, `app/src/renderer/src/escriba/` y `rust/`.
 
-## Introduction
+> **Estado (`v0.2.1`):** funcional en **macOS (Apple Silicon, macOS 14.4+)** y **Windows 10/11 (x64)**. **No usar todavía con datos clínicos o sensibles reales**: faltan endurecimientos internos de seguridad, firma/notarización de binarios y auditoría criptográfica externa.
 
-Yogurt records your microphone and call audio, then transcribes and summarizes on your Mac, Windows or Linux computer. It names speakers from Zoom, Teams and Meet and answers questions across meetings with sources.
+## Descargas y documentación
 
-## Why
+- **Releases oficiales (macOS y Windows):** [FischMati/escriba-descargas](https://github.com/FischMati/escriba-descargas/releases/latest)
+- **Guía técnica del repositorio:** [docs/ESCRIBA.md](docs/ESCRIBA.md)
+- **Base de conocimiento (Notion):** [Escriba — Base de Conocimiento](https://app.notion.com/p/4282b6e285ac81e8a7eafd2469488433)
+- **Seguimiento de tareas y hoja de ruta (Linear):** [Escriba (`P-MAT-3`)](https://linear.app/rama-matias/project/escriba-2f99c5cb265a)
 
-Our conversations should be our own business. Good notes shouldn't need third-party servers or an account. That's why we built Yogurt to record, transcribe and summarize on your computer. It goes online only to download models and check for updates.
+## Qué incluye Escriba `v0.2.x`
 
-## Meet Yogurt
+- **Transcripción local sin red:** `Qwen3-ASR 1.7B Q8_0` corriendo en el sidecar aislado `escriba-llm-worker` (Metal en macOS, Vulkan en Windows) con liberación de memoria al terminar la grabación.
+- **Resúmenes y Preguntar locales:** `Gemma 4 E4B` vía `node-llama-cpp` usando el prompt verbatim de Yogurt (sin selector de plantillas).
+- **Audio dual-track en videollamadas:** captura separada de micrófono (`me`) y llamada (`them`) con cancelación de eco AEC3, detección automática de llamadas y lectura de nombres (Zoom, Meet, Teams).
+- **Bóveda cifrada en reposo:** compuerta `VaultGate` al arrancar (`Argon2id` 256 MiB + secreto en llavero del SO + código de recuperación de 150 bits), base `yogurt.db` cifrada con **SQLCipher 4** (clave derivada en Rust que nunca cruza a JS) y audio cifrado por bloques `XChaCha20-Poly1305` (`64 KiB`).
+- **Sincronización E2EE poscuántica:** sobres `HPKE + X-Wing` (X25519 + ML-KEM-768) con firmas `Ed25519` por segmento, contactos verificados por número de seguridad y división certificada de sesiones.
+- **Continuidad con `v0.1.x`:** migración automática no destructiva de `com.fischmati.escriba/vault.db` (`%LOCALAPPDATA%` prioritario en Windows), reutilización de los modelos Qwen3-ASR y actualización directa desde `v0.1.x` vía `latest.json` firmado con Minisign.
+- **Superficies externas desactivadas por defecto:** Calendario, Granola, MCP local, Auto-Export en texto plano y Companion LAN quedan apagados para proteger la bóveda.
 
-https://github.com/user-attachments/assets/0d5ea4bd-7c03-4f00-9da4-a591dcf5c482
+## Desarrollo rápido
 
-## Download
-
-Yogurt is free for [Mac](https://github.com/FrigadeHQ/yogurt/releases/latest/download/Yogurt-mac-arm64.dmg), [Windows](https://github.com/FrigadeHQ/yogurt/releases/latest/download/Yogurt-windows-x64-setup.exe) and [Linux](https://github.com/FrigadeHQ/yogurt/releases/latest/download/Yogurt-linux-x86_64-setup.AppImage).
-
-On a Mac you can also use [Homebrew](https://brew.sh).
-
-```sh
-brew install --cask frigadehq/yogurt/yogurt
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @yogurt/app build
+pnpm --filter @yogurt/app typecheck
+pnpm --filter @yogurt/app exec vitest run test/escriba/
+pnpm --filter @yogurt/app exec vitest run -c test/escriba/vitest.sqlcipher.config.ts \
+  test/store.test.ts test/libraryStore.test.ts test/backup.test.ts
 ```
 
-## What it does
-
-- **Live transcripts.** Yogurt records calls and turns speech into text as you talk.
-- **Meeting summaries.** Yogurt writes up the conversation and any notes you add.
-- **Private by default.** Your audio, transcripts and AI processing stay on your computer.
-- **Free and open source.** You can use Yogurt without an account.
-- **Who said what.** Yogurt names speakers from Zoom, Teams and Meet on Mac, Windows and Linux.
-- **Languages.** Pick any of 99 languages for meetings held in one, or Auto, which follows each side of the call in its own language and keeps up when someone switches languages mid-meeting.
-- **Recording reminders.** Yogurt offers to record when a supported call starts.
-- **Answers with sources.** Yogurt answers questions across meetings and links to the source.
-- **Folders and search.** You can find meetings by folder, title, notes or transcript.
-- **Copy and export.** You can copy notes or transcripts, or save both as Markdown.
-- **Local MCP server.** When you turn this on, apps on your computer can read your notes, transcripts, saved audio and each meeting's calendar details (attendees' names and emails).
-- **Automatic stop.** By default, Yogurt stops recording when it detects that your call has ended. A recording you start yourself with New note asks first instead, since it may not be a call.
-
-## Watch the demo
-
-https://github.com/user-attachments/assets/da16b894-beb1-491a-89e1-fd10666dc9b8
-
-## How it works
-
-1. **Record.** Start recording your microphone and call audio; you can add your own notes.
-2. **Transcribe.** Yogurt uses whisper.cpp and, on supported Macs, Apple SpeechAnalyzer.
-3. **Summarize and ask.** A local open-weight model runs through llama.cpp.
-
-Meeting data stays local; Yogurt goes online for model downloads and update checks.
-
-<details><summary>Where your meetings, recordings, settings and models are stored</summary>
-
-- Mac uses `~/Library/Application Support/Yogurt`.
-- Windows uses `%APPDATA%\Yogurt`.
-- Linux uses `~/.config/Yogurt`, or `$XDG_CONFIG_HOME/Yogurt` if set.
-
-</details>
-
-## FAQ
-
-<details><summary><strong>What kind of computer do I need?</strong></summary>
-
-<br>
-
-> A Mac with Apple silicon and macOS 14.4 or newer, a 64-bit PC with Windows 10 (version 2004) or newer, or a 64-bit Linux computer with Ubuntu 22.04 or newer. Each needs at least 8 GB of memory. On a computer too slow to transcribe live, Yogurt transcribes each meeting right after it ends. On Windows and Linux, you connect your calendar with a private calendar link.
-
-</details>
-
-<details><summary><strong>Does Yogurt join my meetings?</strong></summary>
-
-<br>
-
-> No. Yogurt records your microphone and the sound playing on your computer. No bot joins the call, so let the other people on the call know you’re recording.
-
-</details>
-
-<details><summary><strong>Are recordings saved?</strong></summary>
-
-<br>
-
-> Audio is saved by default, and you can turn this off for future meetings in Settings.
-
-</details>
-
-<details><summary><strong>Is Yogurt free?</strong></summary>
-
-<br>
-
-> Yes. Yogurt is free and open source under the MIT license. No account is needed.
-
-</details>
-
-<details><summary><strong>Does Yogurt work offline?</strong></summary>
-
-<br>
-
-> Yes. After a one-time download of the AI models, transcription and summaries run locally on your computer.
-
-</details>
-
-<details><summary><strong>Does Yogurt train AI on my meetings? Can anyone at Yogurt read them?</strong></summary>
-
-<br>
-
-> No. Your recordings, transcripts and notes stay on your computer, and Yogurt has no server that receives them, so nobody at Yogurt can read them. The AI models run on your computer and don't learn from your meetings. Yogurt only goes online to download its models, check for updates and, if you add one, read your calendar link.
-
-</details>
-
-<details><summary><strong>Is Yogurt safe for confidential meetings?</strong></summary>
-
-<br>
-
-> Yogurt keeps everything on your computer: audio, transcripts and notes are never uploaded, and transcription and summaries run offline. That makes it a good fit for client calls, therapy sessions, legal work and board meetings where audio can't go to a cloud service. You can also turn off saving audio in **Settings**, and Yogurt is open source, so anyone can check what it does. Follow your own rules on getting consent to record.
-
-</details>
-
-<details><summary><strong>How much memory do I need?</strong></summary>
-
-<br>
-
-> At least 8 GB. Yogurt checks your computer during setup and picks the best transcription and notes models it can run well. With 16 GB or more, Yogurt can usually run a larger notes model that writes better notes.
-
-</details>
-
-<details><summary><strong>Can I turn an existing recording into notes?</strong></summary>
-
-<br>
-
-> Yes. Use **Upload a file** to add an MP3, M4A or WAV recording. Yogurt transcribes it on your computer and writes notes, the same as for a live meeting.
-
-</details>
-
-<details><summary><strong>Can I ask questions across all my meetings?</strong></summary>
-
-<br>
-
-> Yes. Use **Ask** to ask about one meeting, a folder, or all your meetings at once, for example "what did we decide about pricing?". Answers point to the meetings they came from, and everything runs on your computer.
-
-</details>
-
-<details><summary><strong>How accurate is it compared to cloud transcription?</strong></summary>
-
-<br>
-
-> Yogurt uses NVIDIA's Parakeet for English and 24 other European languages, and Whisper for every other language, so accuracy is close to cloud transcription. Computers too slow for Parakeet get a smaller Whisper model, which makes more mistakes, especially outside English. You can add names and words to a custom vocabulary so they're spelled right.
-
-</details>
-
-<details><summary><strong>How much does setup download?</strong></summary>
-
-<br>
-
-> It depends on your computer. Yogurt sets up transcription first, then downloads the notes models selected for your computer. Recording works once setup finishes, and notes and questions work offline once the notes model is in.
-
-</details>
-
-<details><summary><strong>How do I connect my assistant app?</strong></summary>
-
-<br>
-
-> In **Settings → AI apps**, turn on access, copy the helper command, and add it as a local MCP server in your assistant app. Access is off by default. The app can read your meetings (including their calendar details: the event, and attendees' names and emails), notes and transcripts. It can only make changes (filing, renaming, notes, recording) if you also turn on **Let AI apps make changes**, which is off by default. It may send what it reads to its own online model. Turn access off in Yogurt to stop further reads.
-
-</details>
-
-<details><summary><strong>Can other apps read my notes through MCP?</strong></summary>
-
-<br>
-
-> Access is off until you enable it in **Settings → AI apps**. Apps get read access to meetings (with their calendar event and attendees' names and emails), notes and transcripts, and can make changes only with the separate **Let AI apps make changes** switch, which is off by default. Mac and Linux use a socket in your profile folder with `0600` permissions, so only your user account can open it. Windows uses a named pipe with a new random name each launch, stored only in your profile folder. There is no per-app token, so any app running under your account can read while access is on. Settings shows connected apps by their self-reported names.
-
-</details>
-
-<details><summary><strong>Which AI models does Yogurt use?</strong></summary>
-
-<br>
-
-> Transcription uses Parakeet TDT 0.6B v3 (NVIDIA, CC BY 4.0) for the 25 languages it covers and Whisper for the rest, both through whisper.cpp; Whisper is large-v3-turbo or a smaller model depending on your computer. On supported Macs, Apple SpeechAnalyzer supplies live words while Parakeet or Whisper produces the saved transcript. After a meeting, the other side's speakers are told apart by voice with TitaNet Large (NVIDIA, CC BY 4.0) through sherpa-onnx and ONNX Runtime. Summaries and answers use a local open-weight model from the Gemma 4, gpt-oss or Qwen3 families, chosen for your hardware and run through llama.cpp. The app uses Electron and needs no account.
-
-</details>
-
-<details><summary><strong>Which languages does Yogurt support?</strong></summary>
-
-<br>
-
-> **Spoken language** is English only by default. For other languages, pick **Other language** in **Settings → Recording & notes → Language**, or from the **English** menu under a note before or during recording. It starts on **Auto**, which hears the language for you; if your meetings are all in one language, pick it from the list of 99 instead. A language you pick is never guessed, so no line comes out in a language that was misheard.
->
-> On Auto, you and the other side of the call can each speak your own language, and Yogurt follows along when someone switches languages mid-meeting. Summaries follow the meeting’s main language, or the one you pick in **Settings → Summary language**. Answers in Ask follow your question’s language. Settings also offers 32 app languages.
-
-</details>
-
-<details><summary><strong>Which call apps does Yogurt work with?</strong></summary>
-
-<br>
-
-> You can record calls in any app because Yogurt captures your microphone and system audio. Call detection covers Zoom, Teams and Meet. On Mac, Yogurt can also read their speaker names with Accessibility permission, when the call app shows who is speaking.
-
-</details>
-
-<details><summary><strong>How does Yogurt know a call has started?</strong></summary>
-
-<br>
-
-> It checks which apps are using your microphone. For browser calls, it also checks the tab title or a nearby calendar event with a call link. This triggers an offer to record; recording starts only when you choose to.
-
-</details>
-
-<details><summary><strong>How do I connect my calendar?</strong></summary>
-
-<br>
-
-> On Mac, allow Calendar access in Settings. Yogurt reads the calendars already on your computer and lets you choose which ones to show. You do not sign into a calendar account in Yogurt.
-
-</details>
-
-## Support
-
-- [Help](docs/README.md)
-- [Discord](https://yogurt.so/discord)
-- [Report a bug](https://github.com/FrigadeHQ/yogurt/issues)
-
-## Development
-
-- [Build and run locally](docs/building.md)
-- [Contributing](CONTRIBUTING.md)
-
----
-
-Made by [Frigade](https://frigade.com?utm_source=github&utm_medium=readme&utm_campaign=yogurt), [MIT license](LICENSE).
+Más detalles de arquitectura, crates Rust, CI/CD (`escriba-release.yml`) y actualizador dual en [docs/ESCRIBA.md](docs/ESCRIBA.md).
